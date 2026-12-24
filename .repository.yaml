@@ -1,0 +1,10 @@
+description: "A link checker for a repository's Markdown and HTML: a dead link fails, and a host that did not answer is asked again, then named"
+topics:
+  - ci
+  - cli
+  - developer-tools
+  - go
+  - golang
+  - link-checker
+  - links
+  - markdown
