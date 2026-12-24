@@ -1,0 +1,184 @@
+name: Job caches
+description: >
+  The caches a canonical job keeps: the tools hermetic unpacked (its store's trees, which it checks against the committed lock before use), with go the Go build and module caches, plus the linter's with linter-cache, and in a repository that pins a Rust toolchain (rust-toolchain.toml) what the Rust lanes install under LIMEN_BUILD: rustup with the toolchain, cargo's caches, zig's. Called three times per job, each mode once: attach (before setup-hermetic), restore (right after setup-hermetic, before the job runs a tool) and save (after the job's last command). The tools are files on every system. The rest, on Windows, lives in one disk image (windows-cache-image): attach restores and attaches it, and save detaches and saves it. On Linux and macOS attach does nothing, restore restores the Go caches as files, and save saves them. Every save is on the default branch only, read from the event (a scheduled run is on it by definition), never assumed by name, and only on a miss: a cache a pull request run saves is scoped to that pull request and restorable by nothing else, and a key is never overwritten (the cache budget, caches.yaml). The Go caches and the image accumulate, so their keys carry the UTC day and the default branch refreshes them at most once a day; the tools are fully determined by the lock files. What save needs, attach and restore leave in the job's environment, so save cannot use another key or path list, and a mode called twice in one job fails.
+inputs:
+  mode:
+    description: attach, restore or save.
+    required: true
+  go:
+    description: false to keep the tools only, no Go caches (restore).
+    required: false
+    default: 'true'
+  linter-cache:
+    description: true to keep the linter's $LIMEN_BUILD/cache with the Go caches (restore).
+    required: false
+    default: 'false'
+runs:
+  using: composite
+  steps:
+    # --- attach: the Windows image, before setup-hermetic ---
+    - if: inputs.mode == 'attach' && runner.os == 'Windows'
+      shell: bash
+      run: |
+        if [ -n "${LIMEN_CACHE_IMAGE_KEY:-}" ]; then
+          echo "::error::cache attached twice in one job: save would lose the first key"
+          exit 1
+        fi
+
+    # The image holds the Go caches and the linter's, so it varies on the
+    # tools' locks (the Go toolchain is one) and every go.sum.
+    - id: image
+      if: inputs.mode == 'attach' && runner.os == 'Windows'
+      uses: ./.github/actions/windows-cache-image
+      with:
+        mode: attach
+        prefix: win-image-${{ runner.os }}-${{ runner.arch }}-
+        hash: ${{ hashFiles('.hermetic/hermetic.lock', '.limen/hermetic.lock', '**/go.sum', 'rust-toolchain.toml', '**/Cargo.lock') }}
+
+    - if: inputs.mode == 'attach' && runner.os == 'Windows'
+      shell: bash
+      env:
+        KEY: ${{ steps.image.outputs.key }}
+        HIT: ${{ steps.image.outputs.cache-hit }}
+      run: |
+        {
+          echo "LIMEN_CACHE_IMAGE_KEY=$KEY"
+          echo "LIMEN_CACHE_IMAGE_HIT=$HIT"
+        } >> "$GITHUB_ENV"
+
+    # --- restore: the tools everywhere; the Go caches as files, Linux and macOS ---
+    - if: inputs.mode == 'restore'
+      shell: bash
+      run: |
+        if [ -n "${LIMEN_CACHE_TOOLS_KEY:-}" ]; then
+          echo "::error::cache restored twice in one job: save would lose the first key"
+          exit 1
+        fi
+
+    # The tools first: go is one of them, and resolving the Go caches' paths
+    # runs it (`hermetic exec`, below), which would download the toolchain the
+    # cache holds. The trees
+    # alone: hermetic hashes a restored tree against the lock before its first
+    # use here, so the cache decides nothing, and the marks that say a tree was
+    # checked are outside this path and never cached. A tree the lock no longer
+    # names is never read, so an older entry is a fair start.
+    - id: tools
+      if: inputs.mode == 'restore'
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ env.HERMETIC_HOME }}/store/trees
+        key: tools-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.hermetic/hermetic.lock', '.limen/hermetic.lock') }}
+        restore-keys: tools-${{ runner.os }}-${{ runner.arch }}-
+
+    - id: paths
+      if: inputs.mode == 'restore' && runner.os != 'Windows' && inputs.go == 'true'
+      shell: bash
+      env:
+        LINTER: ${{ inputs.linter-cache }}
+      run: |
+        {
+          if [ "$LINTER" = true ]; then echo "prefix=go-lint"; else echo "prefix=go"; fi
+          echo "build=$(hermetic exec -- go env GOCACHE)"
+          echo "mod=$(hermetic exec -- go env GOMODCACHE)"
+          echo "version=$(hermetic exec -- go env GOVERSION)"
+          echo "day=$(date -u +%Y%m%d)"
+          if [ "$LINTER" = true ]; then echo "lint=${LIMEN_BUILD}/cache"; else echo "lint="; fi
+        } >> "$GITHUB_OUTPUT"
+
+    # An empty line in path is dropped, so without linter-cache the list is
+    # the two Go caches alone; a different list is a different entry, so it
+    # gets a different key prefix.
+    - id: go
+      if: inputs.mode == 'restore' && runner.os != 'Windows' && inputs.go == 'true'
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: |
+          ${{ steps.paths.outputs.build }}
+          ${{ steps.paths.outputs.mod }}
+          ${{ steps.paths.outputs.lint }}
+        key: ${{ steps.paths.outputs.prefix }}-${{ runner.os }}-${{ runner.arch }}-${{ steps.paths.outputs.version }}-${{ hashFiles('**/go.sum') }}-${{ steps.paths.outputs.day }}
+        restore-keys: |
+          ${{ steps.paths.outputs.prefix }}-${{ runner.os }}-${{ runner.arch }}-${{ steps.paths.outputs.version }}-${{ hashFiles('**/go.sum') }}-
+          ${{ steps.paths.outputs.prefix }}-${{ runner.os }}-${{ runner.arch }}-${{ steps.paths.outputs.version }}-
+          ${{ steps.paths.outputs.prefix }}-${{ runner.os }}-${{ runner.arch }}-
+
+    # The Rust toolchain and its caches, in a repository that pins one: what
+    # rust_env installs under LIMEN_BUILD (book/rust.md), rustup with the
+    # toolchain and its targets, cargo's registry and git caches, zig's and
+    # cargo-zigbuild's. No tool to run for the paths: LIMEN_BUILD is
+    # setup-hermetic's export. Keyed on the toolchain file and every
+    # Cargo.lock, plus the day: cargo's caches accumulate like Go's.
+    - id: rust-day
+      if: inputs.mode == 'restore' && runner.os != 'Windows' && hashFiles('rust-toolchain.toml') != ''
+      shell: bash
+      run: echo "day=$(date -u +%Y%m%d)" >> "$GITHUB_OUTPUT"
+
+    - id: rust
+      if: inputs.mode == 'restore' && runner.os != 'Windows' && hashFiles('rust-toolchain.toml') != ''
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: |
+          ${{ env.LIMEN_BUILD }}/rustup
+          ${{ env.LIMEN_BUILD }}/cargo
+          ${{ env.LIMEN_BUILD }}/zig
+        key: rust-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('**/Cargo.lock') }}-${{ steps.rust-day.outputs.day }}
+        restore-keys: |
+          rust-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('**/Cargo.lock') }}-
+          rust-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-
+          rust-${{ runner.os }}-${{ runner.arch }}-
+
+    - if: inputs.mode == 'restore'
+      shell: bash
+      env:
+        TOOLS_KEY: ${{ steps.tools.outputs.cache-primary-key }}
+        TOOLS_HIT: ${{ steps.tools.outputs.cache-hit }}
+        GO_KEY: ${{ steps.go.outputs.cache-primary-key }}
+        GO_HIT: ${{ steps.go.outputs.cache-hit }}
+        BUILD: ${{ steps.paths.outputs.build }}
+        MOD: ${{ steps.paths.outputs.mod }}
+        LINT: ${{ steps.paths.outputs.lint }}
+        RUST_KEY: ${{ steps.rust.outputs.cache-primary-key }}
+        RUST_HIT: ${{ steps.rust.outputs.cache-hit }}
+      run: |
+        {
+          echo "LIMEN_CACHE_TOOLS_KEY=$TOOLS_KEY"
+          echo "LIMEN_CACHE_TOOLS_HIT=$TOOLS_HIT"
+          echo "LIMEN_CACHE_GO_KEY=$GO_KEY"
+          echo "LIMEN_CACHE_GO_HIT=$GO_HIT"
+          echo "LIMEN_CACHE_GO_PATHS<<LIMEN_CACHE_GO_PATHS_END"
+          if [ -n "$BUILD" ]; then echo "$BUILD"; fi
+          if [ -n "$MOD" ]; then echo "$MOD"; fi
+          if [ -n "$LINT" ]; then echo "$LINT"; fi
+          echo "LIMEN_CACHE_GO_PATHS_END"
+          echo "LIMEN_CACHE_RUST_KEY=$RUST_KEY"
+          echo "LIMEN_CACHE_RUST_HIT=$RUST_HIT"
+        } >> "$GITHUB_ENV"
+
+    # --- save: the default branch only, on a miss ---
+    - if: inputs.mode == 'save' && (github.event_name == 'schedule' || github.ref == format('refs/heads/{0}', github.event.repository.default_branch)) && env.LIMEN_CACHE_TOOLS_KEY != '' && env.LIMEN_CACHE_TOOLS_HIT != 'true'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ env.HERMETIC_HOME }}/store/trees
+        key: ${{ env.LIMEN_CACHE_TOOLS_KEY }}
+
+    - if: inputs.mode == 'save' && runner.os != 'Windows' && (github.event_name == 'schedule' || github.ref == format('refs/heads/{0}', github.event.repository.default_branch)) && env.LIMEN_CACHE_GO_KEY != '' && env.LIMEN_CACHE_GO_HIT != 'true'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ env.LIMEN_CACHE_GO_PATHS }}
+        key: ${{ env.LIMEN_CACHE_GO_KEY }}
+
+    # The same three paths restore listed: LIMEN_BUILD is the same export.
+    - if: inputs.mode == 'save' && runner.os != 'Windows' && (github.event_name == 'schedule' || github.ref == format('refs/heads/{0}', github.event.repository.default_branch)) && env.LIMEN_CACHE_RUST_KEY != '' && env.LIMEN_CACHE_RUST_HIT != 'true'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: |
+          ${{ env.LIMEN_BUILD }}/rustup
+          ${{ env.LIMEN_BUILD }}/cargo
+          ${{ env.LIMEN_BUILD }}/zig
+        key: ${{ env.LIMEN_CACHE_RUST_KEY }}
+
+    - if: inputs.mode == 'save' && runner.os == 'Windows' && (github.event_name == 'schedule' || github.ref == format('refs/heads/{0}', github.event.repository.default_branch)) && env.LIMEN_CACHE_IMAGE_KEY != '' && env.LIMEN_CACHE_IMAGE_HIT != 'true'
+      uses: ./.github/actions/windows-cache-image
+      with:
+        mode: save
+        key: ${{ env.LIMEN_CACHE_IMAGE_KEY }}
