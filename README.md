@@ -8,5 +8,7 @@ It is written to replace lychee in
 between "the page is gone" and "the host did not answer" decides whether a
 pull request fails.
 
-Nothing is implemented yet, and there is no release.
-[The design](./docs/design.md) says what it is for and how it is to be built.
+[The design](./docs/design.md) says what it is for and how it is built. Of its commands,
+`anchorite list` is there: it reports every link the tree's files write, with what each
+resolves to and whether it would be asked, and asks nothing. `anchorite check`, which
+asks them, is not written yet, and there is no release.
