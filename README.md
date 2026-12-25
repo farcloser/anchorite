@@ -9,3 +9,4 @@ between "the page is gone" and "the host did not answer" decides whether a
 pull request fails.
 
 Nothing is implemented yet, and there is no release.
+[The design](./docs/design.md) says what it is for and how it is to be built.
