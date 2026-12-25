@@ -18,8 +18,13 @@ import (
 var version = "dev"
 
 const usage = `usage:
+  anchorite check -offline [-config file]... [-format text|json] [path]...
   anchorite list [-config file]... [-format text|json] [path]...
   anchorite version
+
+check -offline asks the links into the tree, and reports the ones the tree
+has no file for; its status is 1 when there is one. It asks no host: check
+without -offline is not written yet.
 
 list reports every link the files of the tree write, with what it resolves
 to and whether it would be asked, and asks nothing. A path is a file or a
@@ -53,6 +58,8 @@ func command(ctx context.Context, arguments []string, stdout, stderr io.Writer) 
 	}
 
 	switch arguments[0] {
+	case "check":
+		return check(ctx, arguments[1:], stdout, stderr)
 	case "list":
 		return list(ctx, arguments[1:], stdout, stderr)
 	case "version":
@@ -77,9 +84,39 @@ func command(ctx context.Context, arguments []string, stdout, stderr io.Writer) 
 }
 
 func list(ctx context.Context, arguments []string, stdout, stderr io.Writer) int {
+	flags := flag.NewFlagSet("anchorite list", flag.ContinueOnError)
+
+	options, status, parsed := told(flags, arguments, stderr)
+	if !parsed {
+		return status
+	}
+
+	return run.List(ctx, options, stdout, stderr)
+}
+
+func check(ctx context.Context, arguments []string, stdout, stderr io.Writer) int {
+	flags := flag.NewFlagSet("anchorite check", flag.ContinueOnError)
+	offline := flags.Bool("offline", false, "")
+
+	options, status, parsed := told(flags, arguments, stderr)
+	if !parsed {
+		return status
+	}
+
+	if !*offline {
+		_, _ = fmt.Fprintf(stderr, "anchorite: check without -offline is not written yet\n%s", usage)
+
+		return run.Incomplete
+	}
+
+	return run.Check(ctx, options, stdout, stderr)
+}
+
+// told reads the arguments of a command with the flags every command has,
+// and returns what the run was told, or the status to end with.
+func told(flags *flag.FlagSet, arguments []string, stderr io.Writer) (options run.Options, status int, parsed bool) {
 	var configs files
 
-	flags := flag.NewFlagSet("anchorite list", flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	flags.Usage = func() { _, _ = io.WriteString(stderr, usage) }
 	flags.Var(&configs, "config", "")
@@ -88,22 +125,22 @@ func list(ctx context.Context, arguments []string, stdout, stderr io.Writer) int
 
 	if err := flags.Parse(arguments); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
-			return run.Complete
+			return run.Options{}, run.Complete, false
 		}
 
-		return run.Incomplete
+		return run.Options{}, run.Incomplete, false
 	}
 
 	if *format != string(report.Text) && *format != string(report.JSON) {
 		_, _ = fmt.Fprintf(stderr, "anchorite: -format %s: neither text nor json\n%s", *format, usage)
 
-		return run.Incomplete
+		return run.Options{}, run.Incomplete, false
 	}
 
-	return run.List(ctx, run.Options{
+	return run.Options{
 		Dir:     ".",
 		Configs: configs,
 		Paths:   flags.Args(),
 		Format:  report.Format(*format),
-	}, stdout, stderr)
+	}, run.Complete, true
 }

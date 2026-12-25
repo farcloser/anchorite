@@ -99,15 +99,7 @@ func List(out io.Writer, format Format, listing Listing) error {
 	document := gather(listing)
 
 	if format == JSON {
-		encoder := json.NewEncoder(out)
-		encoder.SetEscapeHTML(false)
-		encoder.SetIndent("", "  ")
-
-		if err := encoder.Encode(document); err != nil {
-			return fmt.Errorf("writing the report: %w", err)
-		}
-
-		return nil
+		return encoded(out, document)
 	}
 
 	var text []byte
@@ -127,14 +119,7 @@ func List(out io.Writer, format Format, listing Listing) error {
 		text = append(text, '\n')
 	}
 
-	for _, unused := range document.Notes {
-		text = fmt.Appendf(text, "note: exclude '%s' matches no link (%s)\n",
-			plainly(unused.Exclude), plainly(unused.Config))
-	}
-
-	if len(text) > 0 {
-		text = append(text, '\n')
-	}
+	text = noted(text, document.Notes)
 
 	counted := document.Count
 	text = fmt.Appendf(text,
@@ -143,6 +128,38 @@ func List(out io.Writer, format Format, listing Listing) error {
 		counted.Web, counted.Tree, counted.Excluded, counted.NotAsked, counted.Dead,
 	)
 
+	return written(out, text)
+}
+
+// encoded writes a report for a program.
+func encoded(out io.Writer, document any) error {
+	encoder := json.NewEncoder(out)
+	encoder.SetEscapeHTML(false)
+	encoder.SetIndent("", "  ")
+
+	if err := encoder.Encode(document); err != nil {
+		return fmt.Errorf("writing the report: %w", err)
+	}
+
+	return nil
+}
+
+// noted adds the notes to the lines of a report, and the empty line that
+// parts the lines from the counts.
+func noted(text []byte, notes []note) []byte {
+	for _, unused := range notes {
+		text = fmt.Appendf(text, "note: exclude '%s' matches no link (%s)\n",
+			plainly(unused.Exclude), plainly(unused.Config))
+	}
+
+	if len(text) > 0 {
+		text = append(text, '\n')
+	}
+
+	return text
+}
+
+func written(out io.Writer, text []byte) error {
 	if _, err := out.Write(text); err != nil {
 		return fmt.Errorf("writing the report: %w", err)
 	}
@@ -188,6 +205,16 @@ func Complain(out io.Writer, err error) {
 	_, _ = fmt.Fprintf(out, "anchorite: %s\n", plainly(err.Error()))
 }
 
+func unused(patterns []config.Pattern) []note {
+	notes := []note{}
+
+	for _, pattern := range patterns {
+		notes = append(notes, note{Exclude: pattern.Expression.String(), Config: pattern.File})
+	}
+
+	return notes
+}
+
 func number(of int, what string) string {
 	if of == 1 {
 		return "1 " + what
@@ -227,7 +254,7 @@ func gather(listing Listing) listed {
 	document := listed{
 		Schema: schema,
 		Links:  []link{},
-		Notes:  []note{},
+		Notes:  unused(listing.Unused),
 		Count:  count{Written: len(listing.Places), Files: listing.Files},
 	}
 
@@ -267,10 +294,6 @@ func gather(listing Listing) listed {
 	}
 
 	document.Count.Distinct = len(document.Links)
-
-	for _, unused := range listing.Unused {
-		document.Notes = append(document.Notes, note{Exclude: unused.Expression.String(), Config: unused.File})
-	}
 
 	return document
 }

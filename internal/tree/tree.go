@@ -36,8 +36,29 @@ type Tree struct {
 	root   string
 	prefix string
 	names  []string
+	// dirs is the directories of a tree that is no repository. One that
+	// holds no file is a name there, and git has none.
+	dirs []string
 	// unread is the directories that could not be opened.
 	unread []error
+	// held is every name and every directory above one, and folded is each of
+	// them by its lower case: of two that differ by case, the last in git's
+	// order.
+	held   map[string]bool
+	folded map[string]string
+}
+
+// Found is what a tree has under a name.
+type Found struct {
+	// There says that a file or a directory of the tree has the name.
+	There bool
+	// Cased is the name the tree has that differs only by case, when it has
+	// one and not the name itself.
+	Cased string
+	// Repository is the name the path runs into that is a repository of its
+	// own, a submodule or one git does not track: the tree has none of its
+	// files.
+	Repository string
 }
 
 // Open returns the tree that dir is in: the checkout of dir's repository, the
@@ -50,12 +71,14 @@ func Open(ctx context.Context, dir string) (*Tree, error) {
 	}
 
 	if !inRepository(dir) {
-		names, unread, walked := walk(dir)
-		if walked != nil {
-			return nil, walked
+		walked := &Tree{dir: dir, root: dir}
+
+		err = walked.walk()
+		if err != nil {
+			return nil, err
 		}
 
-		return &Tree{dir: dir, root: dir, names: names, unread: unread}, nil
+		return planted(walked), nil
 	}
 
 	where, err := git(ctx, dir, "rev-parse", "--show-toplevel", "--show-prefix")
@@ -102,12 +125,51 @@ func Open(ctx context.Context, dir string) (*Tree, error) {
 
 	slices.Sort(names)
 
-	return &Tree{
+	return planted(&Tree{
 		dir:    dir,
 		root:   filepath.FromSlash(root),
 		prefix: prefix,
 		names:  slices.Compact(names),
-	}, nil
+	}), nil
+}
+
+// planted returns the tree with its names indexed.
+func planted(files *Tree) *Tree {
+	files.held = map[string]bool{".": true}
+	files.folded = map[string]string{}
+
+	for _, name := range slices.Concat(files.names, files.dirs) {
+		for ; name != "." && !files.held[name]; name = path.Dir(name) {
+			files.held[name] = true
+			files.folded[strings.ToLower(name)] = name
+		}
+	}
+
+	return files
+}
+
+// Find says what the tree has under a name: git's names, never the file
+// system's, which answers for a name in the wrong case on a Mac.
+func (t *Tree) Find(name string) Found {
+	if t.held[name] {
+		return Found{There: true}
+	}
+
+	found := Found{Cased: t.folded[strings.ToLower(name)]}
+
+	// git names a repository inside the tree and lists none of its files.
+	for above := path.Dir(name); above != "."; above = path.Dir(above) {
+		if _, named := slices.BinarySearch(t.names, above); !named {
+			continue
+		}
+
+		on, err := os.Lstat(filepath.Join(t.root, filepath.FromSlash(above)))
+		if err == nil && on.IsDir() {
+			found.Repository = above
+		}
+	}
+
+	return found
 }
 
 // Unread returns an error for each directory of the tree that could not be
@@ -224,14 +286,14 @@ func git(ctx context.Context, dir, subcommand string, arguments ...string) ([]by
 	return out, nil
 }
 
-// walk returns the names of the files under root, and an error for each
-// directory under it that could not be opened.
-func walk(root string) (names []string, unread []error, err error) {
-	names = []string{}
+// walk gives a tree that is no repository its names: every file under its
+// directory, and every directory.
+func (t *Tree) walk() error {
+	t.names = []string{}
 
-	err = filepath.WalkDir(root, func(file string, entry fs.DirEntry, err error) error {
+	err := filepath.WalkDir(t.root, func(file string, entry fs.DirEntry, err error) error {
 		if err != nil {
-			unread = append(unread, fmt.Errorf("reading a directory of the tree: %w", err))
+			t.unread = append(t.unread, fmt.Errorf("reading a directory of the tree: %w", err))
 
 			if entry != nil && entry.IsDir() {
 				return fs.SkipDir
@@ -240,24 +302,24 @@ func walk(root string) (names []string, unread []error, err error) {
 			return nil
 		}
 
-		if entry.IsDir() {
-			return nil
-		}
-
-		relative, err := filepath.Rel(root, file)
+		relative, err := filepath.Rel(t.root, file)
 		if err != nil {
 			return fmt.Errorf("naming a file of the directory: %w", err)
 		}
 
-		names = append(names, filepath.ToSlash(relative))
+		if entry.IsDir() {
+			t.dirs = append(t.dirs, filepath.ToSlash(relative))
+		} else {
+			t.names = append(t.names, filepath.ToSlash(relative))
+		}
 
 		return nil
 	})
 	if err != nil {
-		return nil, nil, fmt.Errorf("walking the directory: %w", err)
+		return fmt.Errorf("walking the directory: %w", err)
 	}
 
-	slices.Sort(names)
+	slices.Sort(t.names)
 
-	return names, unread, nil
+	return nil
 }
