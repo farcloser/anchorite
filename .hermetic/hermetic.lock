@@ -51,47 +51,47 @@ tree = "sha256:607ffb5cb247bd48e6007e11a7f557091c48a8c303e6f4757b26d61cb3c335a7"
 provides = { go = "go/bin/go.exe", gofmt = "go/bin/gofmt.exe" }
 
 [tools.limen]
-version = "0.39.0-alpha.2"
-decision = "sha256:40d574b4448a3c5c15b6dce207b32d4c81296edf80affdfed8e8d94d3e9266e5"
+version = "0.39.0-alpha.3"
+decision = "sha256:a38cb105ef770ba5f2816c4004cf77e78e9c0bc4a1a5407ebc60b9b77f2eaca0"
 evidence = ["attestation", "sigstore"]
 provenance = true
 
 [tools.limen.platforms."darwin/arm64"]
-url = "https://github.com/farcloser/limen/releases/download/v0.39.0-alpha.2/limen_0.39.0-alpha.2_darwin_arm64.tar.gz"
-digest = "sha256:591d84ccc7c11aae60ed3aba746a5362a3a6d9d8ab4cf1f74fe942e7d5b1f8ec"
-size = 4940962
+url = "https://github.com/farcloser/limen/releases/download/v0.39.0-alpha.3/limen_0.39.0-alpha.3_darwin_arm64.tar.gz"
+digest = "sha256:166811354823507acee2c4b3db0b6958700711824956483b43b84f0b014f5bd1"
+size = 4941557
 unpack = "tar.gz"
-tree = "sha256:ccccac03feb4a6e247c5f8a1b13061877f4849ec5496465f6d1bba4428fd84b9"
+tree = "sha256:b8d5b3fedefa53a8126aaf807502188cafe224da94255fb5863f96e487752703"
 provides = { limen = "limen", limen-lint-go = "limen-lint-go" }
 
 [tools.limen.platforms."linux/amd64"]
-url = "https://github.com/farcloser/limen/releases/download/v0.39.0-alpha.2/limen_0.39.0-alpha.2_linux_amd64.tar.gz"
-digest = "sha256:7822dad95ae7a27487f02a9542c20f6ce6a55ccb60f72f458135cd6fc355033a"
-size = 5547763
+url = "https://github.com/farcloser/limen/releases/download/v0.39.0-alpha.3/limen_0.39.0-alpha.3_linux_amd64.tar.gz"
+digest = "sha256:8b61713eef446bb0196ace85758f9d69bab41d3ceab62c2edd6a61b8d414366b"
+size = 5548772
 unpack = "tar.gz"
-tree = "sha256:cc12c02baff6c9f9e4ed4a8b06b7988f1cf1f4d4cd06b2a7a16ccdea744e9359"
+tree = "sha256:0e8ae4eda54e933e8688af7e9bce4680b3af16ea44891e03cef15bf4d683fa11"
 provides = { limen = "limen", limen-lint-go = "limen-lint-go" }
 
 [tools.limen.platforms."linux/arm64"]
-url = "https://github.com/farcloser/limen/releases/download/v0.39.0-alpha.2/limen_0.39.0-alpha.2_linux_arm64.tar.gz"
-digest = "sha256:57397ed9b2e52da3926331e79771817d4839ff7126905f4bb660d93871323bf5"
-size = 5036960
+url = "https://github.com/farcloser/limen/releases/download/v0.39.0-alpha.3/limen_0.39.0-alpha.3_linux_arm64.tar.gz"
+digest = "sha256:ffaeced813bca3c9cc77140809e116bc73c3941b887850b34f3dec0a09a69d96"
+size = 5037611
 unpack = "tar.gz"
-tree = "sha256:97360a4548cb3134a9c2863cec1d36f73a7ed38093cca133a5f6d8bcf05c851b"
+tree = "sha256:0ee62122c5ef449f77bfb309623adb921932f7fc6b9cbe45444787283ba0269c"
 provides = { limen = "limen", limen-lint-go = "limen-lint-go" }
 
 [tools.limen.platforms."windows/amd64"]
-url = "https://github.com/farcloser/limen/releases/download/v0.39.0-alpha.2/limen_0.39.0-alpha.2_windows_amd64.tar.gz"
-digest = "sha256:890ea1dc73a662bfee405d8b12e92f87a569a60ab6428fccc479c3401357b665"
-size = 5474433
+url = "https://github.com/farcloser/limen/releases/download/v0.39.0-alpha.3/limen_0.39.0-alpha.3_windows_amd64.tar.gz"
+digest = "sha256:1a21727bf4a85ea4c2cf77703a5fe83d46034a336e767a9ba1305259c7475803"
+size = 5474805
 unpack = "tar.gz"
-tree = "sha256:87827a33213e7a3e0e001fcbbee7a824217cc35721df92a936b8df2b1411b37f"
+tree = "sha256:d3850381c970e9d61dbb3afce3ccef803519a5a6a863791a95ddfc8bd6e13345"
 provides = { limen = "limen.exe", limen-lint-go = "limen-lint-go.exe" }
 
 [tools.limen.platforms."windows/arm64"]
-url = "https://github.com/farcloser/limen/releases/download/v0.39.0-alpha.2/limen_0.39.0-alpha.2_windows_arm64.tar.gz"
-digest = "sha256:b09caf576c45b8f4768746509e2bfe576aba3c477ebf761a3553f64c057b2740"
-size = 4908689
+url = "https://github.com/farcloser/limen/releases/download/v0.39.0-alpha.3/limen_0.39.0-alpha.3_windows_arm64.tar.gz"
+digest = "sha256:4788b4fa419885cbfbd7971cc41e538f8b772a91dcbaa6995b0fbd4fc2b329fb"
+size = 4910430
 unpack = "tar.gz"
-tree = "sha256:9969da25a31aa5c9b7534fe9d0733c60b04b37082d2f3c120c9ba0cc7eca2d9e"
+tree = "sha256:28c7e624edda47eec0735ea08df9f90f88f61f1f81cf1b15cd53d915dfc11f6a"
 provides = { limen = "limen.exe", limen-lint-go = "limen-lint-go.exe" }

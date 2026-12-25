@@ -1,6 +1,6 @@
 name: Job caches
 description: >
-  The caches a canonical job keeps: the tools hermetic unpacked (its store's trees, which it checks against the committed lock before use), with go the Go build and module caches, plus the linter's with linter-cache, and in a repository that pins a Rust toolchain (rust-toolchain.toml) what the Rust lanes install under LIMEN_BUILD: rustup with the toolchain, cargo's caches, zig's. Called three times per job, each mode once: attach (before setup-hermetic), restore (right after setup-hermetic, before the job runs a tool) and save (after the job's last command). The tools are files on every system. The rest, on Windows, lives in one disk image (windows-cache-image): attach restores and attaches it, and save detaches and saves it. On Linux and macOS attach does nothing, restore restores the Go caches as files, and save saves them. Every save is on the default branch only, read from the event (a scheduled run is on it by definition), never assumed by name, and only on a miss: a cache a pull request run saves is scoped to that pull request and restorable by nothing else, and a key is never overwritten (the cache budget, caches.yaml). The Go caches and the image accumulate, so their keys carry the UTC day and the default branch refreshes them at most once a day; the tools are fully determined by the lock files. What save needs, attach and restore leave in the job's environment, so save cannot use another key or path list, and a mode called twice in one job fails.
+  The caches a canonical job keeps: the tools as hermetic downloaded them (its store's files, each of which it checks against the committed lock before it unpacks it), with go the Go build and module caches, plus the linter's with linter-cache, and in a repository that pins a Rust toolchain (rust-toolchain.toml) what the Rust lanes install under LIMEN_BUILD: rustup with the toolchain, cargo's caches, zig's. Called three times per job, each mode once: attach (before setup-hermetic), restore (right after setup-hermetic, before the job runs a tool) and save (after the job's last command). The tools are files on every system, and restore saves them itself, before the job fetches anything else. The rest, on Windows, lives in one disk image (windows-cache-image): attach restores and attaches it, and save detaches and saves it. On Linux and macOS attach does nothing, restore restores the Go caches as files, and save saves them. Every save is on the default branch only, read from the event (a scheduled run is on it by definition), never assumed by name, and only on a miss: a cache a pull request run saves is scoped to that pull request and restorable by nothing else, and a key is never overwritten (the cache budget, caches.yaml). The Go caches and the image accumulate, so their keys carry the UTC day and the default branch refreshes them at most once a day; the tools are fully determined by the lock files. What save needs of the rest, attach and restore leave in the job's environment, so save cannot use another key or path list, and a mode called twice in one job fails.
 inputs:
   mode:
     description: attach, restore or save.
@@ -46,7 +46,7 @@ runs:
           echo "LIMEN_CACHE_IMAGE_HIT=$HIT"
         } >> "$GITHUB_ENV"
 
-    # --- restore: the tools everywhere; the Go caches as files, Linux and macOS ---
+    # --- restore: the tools everywhere, saved at once on a miss; the Go caches as files, Linux and macOS ---
     - if: inputs.mode == 'restore'
       shell: bash
       run: |
@@ -57,18 +57,38 @@ runs:
 
     # The tools first: go is one of them, and resolving the Go caches' paths
     # runs it (`hermetic exec`, below), which would download the toolchain the
-    # cache holds. The trees
-    # alone: hermetic hashes a restored tree against the lock before its first
-    # use here, so the cache decides nothing, and the marks that say a tree was
-    # checked are outside this path and never cached. A tree the lock no longer
-    # names is never read, so an older entry is a fair start.
+    # cache holds. The files hermetic downloaded, never the trees it unpacks
+    # from them: a tree holds links, and the tar that actions/cache runs on
+    # Windows is Git's, an MSYS2 program, whose default writes a copy of the
+    # target where a link is asked for; hermetic refuses the tree at its
+    # first use. A downloaded file is plain, named by
+    # its digest, and checked against the lock before it is unpacked, so the
+    # cache decides nothing; the marks that say a tree was checked are outside
+    # this path and never cached. A file the lock no longer names is never
+    # read, so an older entry is a fair start, but for the run that saves:
+    # what it saves would hold every generation before it.
     - id: tools
       if: inputs.mode == 'restore'
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
-        path: ${{ env.HERMETIC_HOME }}/store/trees
+        path: ${{ env.HERMETIC_HOME }}/store/blobs
         key: tools-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.hermetic/hermetic.lock', '.limen/hermetic.lock') }}
-        restore-keys: tools-${{ runner.os }}-${{ runner.arch }}-
+        restore-keys: ${{ !(github.event_name == 'schedule' || github.ref == format('refs/heads/{0}', github.event.repository.default_branch)) && format('tools-{0}-{1}-', runner.os, runner.arch) || '' }}
+
+    # Saved here, on the default branch on a miss, and not with the rest at
+    # the job's end: by then the store holds more than this host runs, the
+    # tools lane (`hermetic verify`) having fetched every platform's files.
+    # Here it holds what `hermetic install` fetched, the lock's files for
+    # this host and nothing else.
+    - if: inputs.mode == 'restore' && steps.tools.outputs.cache-hit != 'true' && (github.event_name == 'schedule' || github.ref == format('refs/heads/{0}', github.event.repository.default_branch))
+      shell: bash
+      run: hermetic install
+
+    - if: inputs.mode == 'restore' && steps.tools.outputs.cache-hit != 'true' && (github.event_name == 'schedule' || github.ref == format('refs/heads/{0}', github.event.repository.default_branch))
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ env.HERMETIC_HOME }}/store/blobs
+        key: ${{ steps.tools.outputs.cache-primary-key }}
 
     - id: paths
       if: inputs.mode == 'restore' && runner.os != 'Windows' && inputs.go == 'true'
@@ -131,7 +151,6 @@ runs:
       shell: bash
       env:
         TOOLS_KEY: ${{ steps.tools.outputs.cache-primary-key }}
-        TOOLS_HIT: ${{ steps.tools.outputs.cache-hit }}
         GO_KEY: ${{ steps.go.outputs.cache-primary-key }}
         GO_HIT: ${{ steps.go.outputs.cache-hit }}
         BUILD: ${{ steps.paths.outputs.build }}
@@ -142,7 +161,6 @@ runs:
       run: |
         {
           echo "LIMEN_CACHE_TOOLS_KEY=$TOOLS_KEY"
-          echo "LIMEN_CACHE_TOOLS_HIT=$TOOLS_HIT"
           echo "LIMEN_CACHE_GO_KEY=$GO_KEY"
           echo "LIMEN_CACHE_GO_HIT=$GO_HIT"
           echo "LIMEN_CACHE_GO_PATHS<<LIMEN_CACHE_GO_PATHS_END"
@@ -154,13 +172,7 @@ runs:
           echo "LIMEN_CACHE_RUST_HIT=$RUST_HIT"
         } >> "$GITHUB_ENV"
 
-    # --- save: the default branch only, on a miss ---
-    - if: inputs.mode == 'save' && (github.event_name == 'schedule' || github.ref == format('refs/heads/{0}', github.event.repository.default_branch)) && env.LIMEN_CACHE_TOOLS_KEY != '' && env.LIMEN_CACHE_TOOLS_HIT != 'true'
-      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-      with:
-        path: ${{ env.HERMETIC_HOME }}/store/trees
-        key: ${{ env.LIMEN_CACHE_TOOLS_KEY }}
-
+    # --- save: the default branch only, on a miss; the tools were saved by restore ---
     - if: inputs.mode == 'save' && runner.os != 'Windows' && (github.event_name == 'schedule' || github.ref == format('refs/heads/{0}', github.event.repository.default_branch)) && env.LIMEN_CACHE_GO_KEY != '' && env.LIMEN_CACHE_GO_HIT != 'true'
       uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
