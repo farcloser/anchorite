@@ -1,5 +1,6 @@
 // The contract of the command, from docs/design.md, as far as it is built:
-// `anchorite check -offline`, `anchorite list` and `anchorite version`.
+// `anchorite check`, `anchorite list` and `anchorite version`. What check
+// asks of the web is in web_test.go.
 //
 //   - U5: a link into the tree points at a file the tree has, by git's names
 //     and with no network. A dead link is held, and the status is 1.
@@ -921,7 +922,10 @@ func TestAWrongCommandOrFlagEndsTheRun(t *testing.T) {
 	for _, arguments := range [][]string{
 		{},
 		{"lists"},
-		{"check"},
+		{"check", "-patience"},
+		{"check", "-patience", "soon"},
+		{"check", "-patience", "-1s"},
+		{"check", "-base", "HEAD"},
 		{"-format", "json", "list"},
 		{"list", "-format", "yaml"},
 		{"list", "-format"},
@@ -1417,20 +1421,6 @@ func TestCheckThatIsNotCompleteStillReports(t *testing.T) {
 
 	if status != 2 {
 		t.Fatalf("status %d", status)
-	}
-}
-
-// check asks no host yet, and says so: nothing is reported as checked that
-// was not.
-func TestCheckWithoutOfflineIsNotWritten(t *testing.T) {
-	t.Parallel()
-
-	dir := repository(t, map[string]string{"a.md": "[x](gone.md)\n"})
-
-	status, stdout, stderr := anchorite(t, dir, "check")
-	if status != 2 || stdout != "" ||
-		!strings.HasPrefix(stderr, "anchorite: check without -offline is not written yet\n") {
-		t.Fatalf("status %d, report %q, standard error %q", status, stdout, stderr)
 	}
 }
 

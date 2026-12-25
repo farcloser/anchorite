@@ -75,6 +75,7 @@ golangci:
             allow:
               - github.com/yuin/goldmark
               - go.farcloser.world/toml
+              - go.farcloser.world/xhttp
               - golang.org/x/net/html
       # The reports' keys are written with underscores (docs/design.md).
       tagliatelle:

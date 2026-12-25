@@ -90,6 +90,21 @@ func Load(files []string) (*Config, error) {
 	return merged, nil
 }
 
+// Pace returns the pace of a host, named as a link writes it and with its
+// port: that of the name with the port, else that of the name alone, else
+// the default.
+func (c *Config) Pace(name, port string) Host {
+	if pace, own := c.Hosts[name+":"+port]; own {
+		return pace
+	}
+
+	if pace, own := c.Hosts[name]; own {
+		return pace
+	}
+
+	return Host{Parallel: defaultParallel}
+}
+
 func (c *Config) merge(name string, read *file) error {
 	exclude, err := patterns(name, "exclude", read.Exclude)
 	if err != nil {

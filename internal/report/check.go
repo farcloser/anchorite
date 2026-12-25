@@ -3,6 +3,7 @@ package report
 import (
 	"fmt"
 	"io"
+	"time"
 
 	"go.farcloser.world/anchorite/internal/ask"
 	"go.farcloser.world/anchorite/internal/config"
@@ -29,6 +30,16 @@ type Checking struct {
 	Files int
 	// Unused is the exclusions that took no link out.
 	Unused []config.Pattern
+	// Offline says that the run asked no host.
+	Offline bool
+}
+
+// request is one request made for a link.
+type request struct {
+	At     string `json:"at"`
+	URL    string `json:"url"`
+	Status int    `json:"status,omitempty"`
+	Detail string `json:"detail,omitempty"`
 }
 
 type checkedLink struct {
@@ -41,6 +52,8 @@ type checkedLink struct {
 	Pattern string `json:"pattern,omitempty"`
 	Config  string `json:"config,omitempty"`
 	Outcome string `json:"outcome,omitempty"`
+	// Asked is each request made for a link to the web.
+	Asked []request `json:"asked,omitempty"`
 }
 
 type checkedCount struct {
@@ -66,14 +79,13 @@ type checked struct {
 }
 
 const (
-	answerAlive = "alive"
-	answerDead  = "dead"
-	skipped     = "skipped"
-	held        = "held"
+	skipped = "skipped"
+	held    = "held"
 )
 
-// Check writes what a run found: a line for each place a link that is not
-// alive is written, each exclusion that took no link out, and the counts.
+// Check writes what a run found: a line for each place a dead, a refused or
+// an unanswered link is written, each exclusion that took no link out, and
+// the counts.
 func Check(out io.Writer, format Format, checking Checking) error {
 	document := judged(checking)
 
@@ -84,7 +96,7 @@ func Check(out io.Writer, format Format, checking Checking) error {
 	var text []byte
 
 	for _, result := range checking.Results {
-		if entry := found(result); entry.Answer == answerDead {
+		if entry := found(result); entry.Answer != "" && entry.Answer != ask.Alive.String() {
 			text = fmt.Appendf(text, "%s:%d: %s: %s: %s\n",
 				plainly(result.File), result.Line, plainly(result.Written), entry.Answer, plainly(entry.Detail))
 		}
@@ -94,12 +106,16 @@ func Check(out io.Writer, format Format, checking Checking) error {
 
 	counted := document.Count
 	text = fmt.Appendf(text,
-		"%s in %s, %d distinct: %d alive, %d dead, %d refused, %d unanswered, %d excluded, %d not asked, %d skipped\n",
+		"%s in %s, %d distinct: %d alive, %d dead, %d refused, %d unanswered, %d excluded, %d not asked",
 		number(counted.Written, "link"), number(counted.Files, "file"), counted.Distinct,
 		counted.Alive, counted.Dead, counted.Refused, counted.Unanswered, counted.Excluded, counted.NotAsked,
-		counted.Skipped,
 	)
-	text = fmt.Appendf(text, "%d held, %d let through\n", counted.Held, counted.LetThrough)
+
+	if checking.Offline {
+		text = fmt.Appendf(text, ", %d skipped", counted.Skipped)
+	}
+
+	text = fmt.Appendf(text, "\n%d held, %d let through\n", counted.Held, counted.LetThrough)
 
 	return written(out, text)
 }
@@ -119,10 +135,14 @@ func found(result Result) checkedLink {
 		return checkedLink{Link: result.Target.Link, Unasked: skipped}
 	}
 
-	entry := checkedLink{Link: result.Target.Link, Answer: answerAlive, Detail: result.Reply.Detail}
+	entry := checkedLink{
+		Link: result.Target.Link, Answer: result.Reply.Answer.String(), Detail: result.Reply.Detail,
+	}
 
-	if result.Reply.Answer == ask.Dead {
-		entry.Answer = answerDead
+	for _, one := range result.Reply.Asked {
+		entry.Asked = append(entry.Asked, request{
+			At: one.At.Format(time.RFC3339), URL: one.URL, Status: one.Status, Detail: one.Detail,
+		})
 	}
 
 	if result.Outcome == judge.Held {
@@ -172,10 +192,14 @@ func judged(checking Checking) checked {
 // add counts one distinct link.
 func (c *checkedCount) add(entry checkedLink) {
 	switch entry.Answer + entry.Unasked {
-	case answerAlive:
+	case ask.Alive.String():
 		c.Alive++
-	case answerDead:
+	case ask.Dead.String():
 		c.Dead++
+	case ask.Refused.String():
+		c.Refused++
+	case ask.Unanswered.String():
+		c.Unanswered++
 	case kindExcluded:
 		c.Excluded++
 	case kindNotAsked:
