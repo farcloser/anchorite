@@ -34,9 +34,9 @@ runs:
         }
         # Two directories of the job's own, outside the checkout and outside
         # every cache: the program, and the one directory hermetic keeps
-        # everything in. Of the second, the cache action restores store/trees
-        # alone, which hermetic checks against the lock before use; nothing
-        # else in it is ever restored.
+        # everything in. Of the second, the cache action restores store/blobs
+        # alone, the files hermetic downloaded, each checked against the lock
+        # before it is unpacked; nothing else in it is ever restored.
         program="$(native "${RUNNER_TEMP}/hermetic/program")"
         HERMETIC_HOME="$(native "${RUNNER_TEMP}/hermetic/home")"
         mkdir -p "${program}" "${HERMETIC_HOME}"
