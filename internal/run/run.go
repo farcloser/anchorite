@@ -54,6 +54,8 @@ type Options struct {
 	Patience time.Duration
 	// Version is the command's, which a request names.
 	Version string
+	// Base is the commit a check starts from, when it has one.
+	Base string
 }
 
 // List reports what a check would ask, and asks nothing. It returns the exit
@@ -87,6 +89,7 @@ func Check(ctx context.Context, options Options, stdout, stderr io.Writer) int {
 
 	listing := found.listing
 	replies := map[string]ask.Reply{}
+	base := based(ctx, options, found.settings, complain)
 
 	if !options.Offline {
 		replies = ask.Web(ctx, ask.Settings{
@@ -100,7 +103,9 @@ func Check(ctx context.Context, options Options, stdout, stderr io.Writer) int {
 		}
 	}
 
-	checking := report.Checking{Files: listing.Files, Unused: listing.Unused, Offline: options.Offline}
+	checking := report.Checking{
+		Files: listing.Files, Unused: listing.Unused, Offline: options.Offline, Base: base.commit,
+	}
 	holds := false
 
 	for _, written := range listing.Places {
@@ -118,7 +123,7 @@ func Check(ctx context.Context, options Options, stdout, stderr io.Writer) int {
 			result.Reply = ask.Unfollowed(written.Target)
 		}
 
-		result.Outcome = judge.Of(result.Reply.Answer)
+		result.Outcome = judge.Of(result.Reply.Answer, base.has[written.Target.Link])
 		holds = holds || result.Outcome == judge.Held
 		checking.Results = append(checking.Results, result)
 	}
@@ -132,6 +137,39 @@ func Check(ctx context.Context, options Options, stdout, stderr io.Writer) int {
 	}
 
 	return status
+}
+
+// basis is the commit a check starts from: its short id, and the web targets
+// its files write.
+type basis struct {
+	commit string
+	has    map[string]bool
+}
+
+// based reads the base of a check with the stages that read the checkout,
+// under the same configuration, and asks nothing. A check with no base, or
+// whose base cannot be read, has none.
+func based(ctx context.Context, options Options, settings *config.Config, complain func(error)) basis {
+	if options.Base == "" {
+		return basis{}
+	}
+
+	files, err := tree.At(ctx, options.Dir, options.Base)
+	if err != nil {
+		complain(fmt.Errorf("-base %w", err))
+
+		return basis{}
+	}
+
+	base := basis{commit: files.Commit(), has: map[string]bool{}}
+
+	for _, written := range links(ctx, files, settings, nil, complain).Places {
+		if written.Target.Kind == resolve.Web {
+			base.has[written.Target.Link] = true
+		}
+	}
+
+	return base
 }
 
 // addresses returns the web targets a run asks, each once, in the order the
@@ -193,7 +231,7 @@ func gathered(ctx context.Context, options Options, complain func(error)) (gathe
 	}
 
 	return gathering{
-		settings: settings, files: files, listing: links(files, settings, options.Paths, complain),
+		settings: settings, files: files, listing: links(ctx, files, settings, options.Paths, complain),
 	}, true
 }
 
@@ -231,12 +269,21 @@ func (e *exclusions) unused() []config.Pattern {
 
 // links reads the files of a tree that the paths name and returns every
 // place one of them writes a link.
-func links(files *tree.Tree, settings *config.Config, paths []string, complain func(error)) report.Listing {
+func links(
+	ctx context.Context, files *tree.Tree, settings *config.Config, paths []string, complain func(error),
+) report.Listing {
 	var listing report.Listing
 
 	excluded := exclusions{patterns: settings.Exclude, used: make([]bool, len(settings.Exclude))}
+	names := chosen(files, settings, paths, complain)
 
-	for _, name := range chosen(files, settings, paths, complain) {
+	if err := files.Fetch(ctx, names); err != nil {
+		complain(err)
+
+		return listing
+	}
+
+	for _, name := range names {
 		content, err := files.Read(name)
 		if err != nil {
 			if !errors.Is(err, tree.ErrNoContent) {

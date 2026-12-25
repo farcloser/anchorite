@@ -19,15 +19,16 @@ import (
 var version = "dev"
 
 const usage = `usage:
-  anchorite check [-config file]... [-offline] [-patience duration]
-                  [-format text|json] [path]...
+  anchorite check [-config file]... [-base commit] [-offline]
+                  [-patience duration] [-format text|json] [path]...
   anchorite list [-config file]... [-format text|json] [path]...
   anchorite version
 
 check asks the links, and reports the ones that are not alive: dead,
 refused or unanswered. Its status is 1 when there is one. A link into the
 tree is asked of the tree, and a link to the web of its host, for as long as
--patience allows (5m); -offline asks no host.
+-patience allows (5m); -offline asks no host. With -base, a refused or an
+unanswered link that the commit has already does not fail the run.
 
 list reports every link the files of the tree write, with what it resolves
 to and whether it would be asked, and asks nothing. A path is a file or a
@@ -104,6 +105,7 @@ func check(ctx context.Context, arguments []string, stdout, stderr io.Writer) in
 	flags := flag.NewFlagSet("anchorite check", flag.ContinueOnError)
 	offline := flags.Bool("offline", false, "")
 	patience := flags.Duration("patience", defaultPatience, "")
+	base := flags.String("base", "", "")
 
 	options, status, parsed := told(flags, arguments, stderr)
 	if !parsed {
@@ -116,7 +118,7 @@ func check(ctx context.Context, arguments []string, stdout, stderr io.Writer) in
 		return run.Incomplete
 	}
 
-	options.Offline, options.Patience, options.Version = *offline, *patience, version
+	options.Offline, options.Patience, options.Version, options.Base = *offline, *patience, version, *base
 
 	return run.Check(ctx, options, stdout, stderr)
 }

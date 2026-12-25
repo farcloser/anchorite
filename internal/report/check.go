@@ -32,6 +32,8 @@ type Checking struct {
 	Unused []config.Pattern
 	// Offline says that the run asked no host.
 	Offline bool
+	// Base is the short id of the commit the run was given as its base.
+	Base string
 }
 
 // request is one request made for a link.
@@ -79,8 +81,9 @@ type checked struct {
 }
 
 const (
-	skipped = "skipped"
-	held    = "held"
+	skipped    = "skipped"
+	held       = "held"
+	letThrough = "let through"
 )
 
 // Check writes what a run found: a line for each place a dead, a refused or
@@ -99,6 +102,10 @@ func Check(out io.Writer, format Format, checking Checking) error {
 		if entry := found(result); entry.Answer != "" && entry.Answer != ask.Alive.String() {
 			text = fmt.Appendf(text, "%s:%d: %s: %s: %s\n",
 				plainly(result.File), result.Line, plainly(result.Written), entry.Answer, plainly(entry.Detail))
+
+			if result.Outcome == judge.LetThrough {
+				text = fmt.Appendf(text, "    %s: %s has this link already\n", letThrough, checking.Base)
+			}
 		}
 	}
 
@@ -145,8 +152,12 @@ func found(result Result) checkedLink {
 		})
 	}
 
-	if result.Outcome == judge.Held {
+	switch result.Outcome {
+	case judge.Held:
 		entry.Outcome = held
+	case judge.LetThrough:
+		entry.Outcome = letThrough
+	case judge.None:
 	}
 
 	return entry
@@ -208,7 +219,10 @@ func (c *checkedCount) add(entry checkedLink) {
 		c.Skipped++
 	}
 
-	if entry.Outcome == held {
+	switch entry.Outcome {
+	case held:
 		c.Held++
+	case letThrough:
+		c.LetThrough++
 	}
 }
