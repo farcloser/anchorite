@@ -352,7 +352,7 @@ from:
 |---|---|
 | `0` | The run was complete, and no link is held. |
 | `1` | The run was complete, and at least one link is held. |
-| `2` | The run was not complete: a wrong flag, a configuration that does not parse, a base that is no commit of the repository, a path that names nothing in the tree, a file or a directory that could not be read, a token that GitHub rejected, an interrupt. What could be checked is still reported. |
+| `2` | The run was not complete: a wrong flag, a configuration that does not parse, a base that is no commit of the repository, a path that names nothing in the tree, a file or a directory that could not be read, a token that GitHub rejected, an address of GitHub's that is none or that the token may not go to, an interrupt. What could be checked is still reported. |
 
 ## Facts the design rests on
 
@@ -522,6 +522,14 @@ from:
   `data:` addresses in style sheets; and the `action` of 2 forms, which is where a form is
   sent and no page. anchorite alone finds 22: the `src` of 21 `script` elements, and one
   link that starts with `/` (F18). No address of F22's later pass is among them.
+- **F24. GitHub's pages follow a branch that was renamed, and its GraphQL API does not.**
+  Measured on 2026-12-25 with a user's token, on 107 local clones: of 1581 distinct links
+  to GitHub of the API's shapes, asked in 33 requests that cost 33 points, the API had no
+  object for 9. Six of their pages answer `404`. Three answer `302`, to the same path on
+  `main`: links to `blob/master/` in `containerd/containerd` and `compose-spec/compose-spec`,
+  whose `master` was renamed. For such a repository `ref(qualifiedName:
+  "refs/heads/master")` and `object(expression: "master:<path>")` are both `null`, with no
+  error.
 
 ## The design
 
@@ -727,6 +735,11 @@ other GitHub link the table does not have, an Actions run among them.
 | `/issues/<n>`, `/pull/<n>` | the issue or pull request with that number |
 | `/releases/tag/<tag>` | the tag, which has a page whether or not it has a release (F16) |
 
+The segments are read as a browser reads them, `%20` as a space. A segment that is empty
+is no shape, so a link that ends with a `/` is a page. `<n>` is a number from 1 that
+GraphQL's `Int` holds; `<sha>` is asked as git reads it, a short id included; `<tag>` may
+hold a `/`; a `blob` link has a path, and a `tree` link may have none.
+
 A `ref` may hold a `/`, and the link does not say where it ends:
 `blob/release/1.2/README.md` is `1.2/README.md` on `release`, or `README.md` on
 `release/1.2`. Every split is asked in the same request, and the link is alive when one of
@@ -740,7 +753,9 @@ five runs (F10, F17).
 A reply that is a `200` and has a `data` that is not `null` answers each of its links,
 by the first row the link fits. An error is a link's when its `path` leads to what was
 asked for that link, or to the link's repository. A link asked as several splits has the
-object when one of them has it.
+object when one of them has it. An error whose `path` leads to nothing that was asked, or
+that has none, is every link's that the reply has no object for, after the link's own: the
+reply is not whole, and a `null` in it is not GitHub saying that the thing is not there.
 
 | What came back, for one link | Answer |
 |---|---|
@@ -751,18 +766,30 @@ object when one of them has it.
 | `null`, and no error | dead |
 
 GitHub sends a `null` with an error as it sends one without (F16), so the error is read
-before the `null`. A link with nothing after `<owner>/<repo>` that is dead by this table
-is then asked as a page: GitHub has pages of its own with that shape (F16).
+before the `null`. A link that is dead by this table is then asked as a page, and the
+page's answer is the link's: GitHub has pages of its own with the shape of a repository's
+address (F16), and its pages follow a branch that was renamed, of which the API knows
+nothing (F24). The page is what a reader gets, and the API stands in for it only where it
+says that the thing is there, or that it cannot say. Dead links are few, so the pages
+asked are few.
 
-Any other reply answers for none of its links: they are all unanswered, with the API's
-message as the detail when it sent one, and asked again as any unanswered target is
-([Asking again](#asking-again)), except after a `401`. What else follows is the first row
-the reply fits:
+The detail of a link the API answered for starts with `GitHub's API:`, followed by the
+error's message, or by what the repository has none of: `no such commit`, `no such file
+or directory`, `no such issue or pull request`, `no such tag`. A link that both call dead
+has the page's detail, then the API's in brackets: `404 Not Found (GitHub's API: no such
+tag)`. The link's `asked` has the request to the API, with the API's address, and after it
+the requests for the page when there were some.
+
+Any other reply answers for none of its links: they are all unanswered, with the status
+and the API's message as the detail when it sent one (`502 from GitHub's API: Bad
+Gateway`), and asked again as any unanswered target is ([Asking again](#asking-again)),
+except after a `401`. A redirect is such a reply: the API is not followed elsewhere, and
+neither is the token. What else follows is the first row the reply fits:
 
 | What came back, for the request | What follows |
 |---|---|
-| A `401` | The detail is `GitHub rejected the token`, and nothing is asked again. No other request goes to the API; the run asks every link that is not the API's, reports, and ends with status `2`. |
-| `x-ratelimit-remaining: 0` | The allowance is spent (F10): the API is paused, as any host is, until `x-ratelimit-reset`. |
+| A `401` | The detail is `GitHub rejected the token`, and nothing is asked again. No other request goes to the API: a link it was not asked about yet has the same detail. The run asks every link that is not the API's, reports, and ends with status `2`. |
+| `x-ratelimit-remaining: 0` | The allowance is spent (F10): the API is paused, as any host is, until `x-ratelimit-reset`, or for `again` when that is no time. |
 | `retry-after` | The API is paused for that long. |
 | A `200` with no such `data`, a `403` or a `429`, with neither header | The API is paused for `again`. GitHub's second limit is a `200` or a `403`, and GitHub asks for a minute at least when it names no wait (F10); a `429` is a rate limit from any server (F9). |
 | Anything else: a `5xx`, another `4xx`, a body that is not the API's, no reply | Nothing more. |
@@ -775,8 +802,15 @@ Actions gives a job ([Environment](#environment);
 [default environment variables](https://docs.github.com/en/actions/reference/workflows-and-actions/variables)).
 The token is read from the environment, sent to the API's address and to nothing else,
 and never printed. It is sent over `https` only, or to a loopback address, which no
-network carries. Without a token, every GitHub link is a web target, and anchorite says
-so once, on standard error.
+network carries: an API address that is neither is an error, and so is a variable that
+holds no `http` or `https` address. anchorite says so on standard error, asks GitHub's
+links as pages, and ends with status `2`. Without a token, every GitHub link is a web
+target, and anchorite says so once, on standard error, in a run that has a link the API
+would have answered for.
+
+The API is a host like any other to the pacing: a pause of the API's is a pause of that
+host, set before another request can go to it, and a request to it takes one of the run's
+places and has `timeout` for its reply, body included.
 
 ### judge: what is held
 
@@ -828,8 +862,10 @@ asks: the built binary, run as a child process.
 - **`https`** hosts have a certificate the test makes, named to the child in
   `SSL_CERT_FILE` (F21). Such a server is set to TLS 1.2 or given an RSA key where a case
   is about the transport's settings (decision 17).
-- **GitHub** is a local server too: the test gives the child `GITHUB_GRAPHQL_URL` and
-  `GITHUB_SERVER_URL`, as a job on a GitHub Enterprise server has them.
+- **GitHub** is two local servers: the test gives the child `GITHUB_GRAPHQL_URL` and
+  `GITHUB_SERVER_URL`, as a job on a GitHub Enterprise server has them. The one behind
+  the first reads the documents anchorite writes, and refuses one it cannot read whole,
+  so a document that is not what the tests expect fails them.
 - **Time**: `again`, `timeout`, the intervals and `-patience` are settings, and the tests
   set them in milliseconds. `Retry-After` counts whole seconds, so those cases wait one.
 - **Extraction** has a corpus: documents with the links expected of each, the traps of F8

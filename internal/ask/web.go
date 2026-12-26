@@ -1,9 +1,11 @@
 package ask
 
 import (
+	"bytes"
 	"context"
 	"crypto/tls"
 	"errors"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptrace"
@@ -11,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"go.farcloser.world/xhttp"
@@ -42,6 +45,16 @@ type Settings struct {
 	Patience time.Duration
 	// Agent is the User-Agent of every request.
 	Agent string
+	// GitHub is where the links to GitHub are asked.
+	GitHub GitHub
+}
+
+// Asked is what a run got from the web.
+type Asked struct {
+	// Replies has the reply for each address.
+	Replies map[string]Reply
+	// Rejected says that GitHub does not take the run's token.
+	Rejected bool
 }
 
 // Request is one request a run made, and what came back.
@@ -69,9 +82,10 @@ const (
 )
 
 // Web asks every address, each once and an unanswered one a second time, and
-// returns the reply for each. It returns when every address has its answer,
-// when the patience is spent, or when ctx is done.
-func Web(ctx context.Context, settings Settings, addresses []string) map[string]Reply {
+// returns the reply for each. With a token, a link to GitHub of a shape its
+// API answers for is asked of the API. It returns when every address has its
+// answer, when the patience is spent, or when ctx is done.
+func Web(ctx context.Context, settings Settings, addresses []string) Asked {
 	end := time.Now().Add(settings.Patience)
 
 	within, cancel := context.WithDeadline(ctx, end)
@@ -92,16 +106,35 @@ func Web(ctx context.Context, settings Settings, addresses []string) map[string]
 	}
 	run.trace = &httptrace.ClientTrace{DNSDone: run.names.resolved}
 
-	if len(addresses) == 0 {
-		return map[string]Reply{}
-	}
-
 	met := make([]found, len(addresses))
+	out := Asked{Replies: make(map[string]Reply, len(addresses))}
 
-	var asked sync.WaitGroup
+	var (
+		asked sync.WaitGroup
+		// links is the links the API is asked about, and where is the
+		// position of each among the addresses.
+		links []shaped
+		where []int
+	)
 
 	for position, address := range addresses {
-		asked.Go(func() { met[position] = run.target(within, address) })
+		if link, is := settings.GitHub.shape(address); is && settings.GitHub.Token != "" {
+			links, where = append(links, link), append(where, position)
+
+			continue
+		}
+
+		asked.Go(func() { met[position] = run.target(within, address, true) })
+	}
+
+	for start := 0; start < len(links); start += perRequest {
+		end := min(start+perRequest, len(links))
+
+		asked.Go(func() {
+			for at, told := range run.github(within, links[start:end]) {
+				met[where[start+at]] = told
+			}
+		})
 	}
 
 	asked.Wait()
@@ -111,14 +144,15 @@ func Web(ctx context.Context, settings Settings, addresses []string) map[string]
 		over = Interrupted
 	}
 
-	replies := make(map[string]Reply, len(addresses))
 	given := run.names.gave()
 
 	for position, address := range addresses {
-		replies[address] = met[position].reply(given, over)
+		out.Replies[address] = met[position].reply(given, over)
 	}
 
-	return replies
+	out.Rejected = run.rejected.Load()
+
+	return out
 }
 
 // asking is one run's requests to the web.
@@ -136,6 +170,10 @@ type asking struct {
 	hosts map[string]*host
 
 	names names
+
+	// rejected says that GitHub does not take the token: no other request
+	// goes to its API.
+	rejected atomic.Bool
 }
 
 // host is a scheme, a name and a port: what a pace and a rate limit are of.
@@ -269,6 +307,10 @@ type sent struct {
 	// longer.
 	limit time.Duration
 	late  bool
+	// arrived is given a reply and its body while the request still holds
+	// its place, in place of the rule that pauses a host of the web.
+	arrived func(status int, header http.Header, body []byte)
+	body    []byte
 }
 
 type sentKey struct{}
@@ -307,6 +349,14 @@ func (s *sender) RoundTrip(req *http.Request) (*http.Response, error) {
 	defer cancel()
 
 	resp, err := s.asking.carrier.RoundTrip(req.WithContext(limited))
+	if err == nil && note.arrived != nil {
+		// The body is read under the reply's own limit.
+		note.body, err = io.ReadAll(io.LimitReader(resp.Body, mostReply))
+		if err != nil {
+			_ = resp.Body.Close()
+		}
+	}
+
 	if err != nil {
 		note.late = errors.Is(limited.Err(), context.DeadlineExceeded)
 
@@ -316,7 +366,11 @@ func (s *sender) RoundTrip(req *http.Request) (*http.Response, error) {
 	// The host is paused before the request gives its place back: the next
 	// request to the host, which may be waiting for that place, finds the
 	// pause.
-	s.paced(resp)
+	if note.arrived != nil {
+		note.arrived(resp.StatusCode, resp.Header, note.body)
+	} else {
+		s.paced(resp)
+	}
 
 	_ = resp.Body.Close()
 	resp.Body = http.NoBody
@@ -368,22 +422,45 @@ type exchange struct {
 	Request
 
 	header http.Header
+	// body is the reply's, for a call that reads it.
+	body []byte
 	// failed says that there was no reply, and noName that the resolver said
 	// the host's name does not exist.
 	failed, noName bool
 }
 
+// call is one request to send.
+type call struct {
+	address *url.URL
+	// hop says that a redirect led to the address.
+	hop bool
+	// query is what a request to GitHub's API posts, with the token.
+	// arrived is given its reply, body included, before any other request
+	// goes to the API.
+	query   []byte
+	arrived func(status int, header http.Header, body []byte)
+}
+
 // request sends one request, and returns false for one that the end of the
-// run came before. hop says that a redirect led to the address.
-func (a *asking) request(ctx context.Context, address *url.URL, hop bool) (exchange, bool) {
+// run came before.
+func (a *asking) request(ctx context.Context, asked call) (exchange, bool) {
+	address, hop := asked.address, asked.hop
 	got := exchange{URL: address.String()}
-	note := &sent{}
+	note := &sent{arrived: asked.arrived}
 	ctx = context.WithValue(httptrace.WithClientTrace(ctx, a.trace), sentKey{}, note)
 
 	req := (&http.Request{
 		Method: http.MethodGet, URL: address, Header: http.Header{},
 		Proto: "HTTP/1.1", ProtoMajor: 1, ProtoMinor: 1,
 	}).WithContext(ctx)
+
+	if asked.query != nil {
+		req.Method = http.MethodPost
+		req.Body = io.NopCloser(bytes.NewReader(asked.query))
+		req.ContentLength = int64(len(asked.query))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Authorization", "bearer "+a.settings.GitHub.Token)
+	}
 
 	resp, err := a.host(address).carry.RoundTrip(req)
 	if err == nil {
@@ -410,7 +487,7 @@ func (a *asking) request(ctx context.Context, address *url.URL, hop bool) (excha
 		return got, true
 	}
 
-	got.Status, got.header = resp.StatusCode, resp.Header
+	got.Status, got.header, got.body = resp.StatusCode, resp.Header, note.body
 	got.Detail = http.StatusText(resp.StatusCode)
 
 	return got, true
@@ -551,7 +628,7 @@ func (a *asking) attempt(ctx context.Context, first *url.URL) attempt {
 	address := first
 
 	for hops := 0; ; hops++ {
-		got, was := a.request(ctx, address, hops > 0)
+		got, was := a.request(ctx, call{address: address, hop: hops > 0})
 		if !was {
 			tried.cut = true
 
@@ -588,19 +665,30 @@ func (a *asking) attempt(ctx context.Context, first *url.URL) attempt {
 type found struct {
 	attempts []attempt
 	undone   string
+	// said is the whole detail of an address that is unanswered for a
+	// reason no attempt of its own gives.
+	said string
 }
 
-// target asks an address, and a second time when it is unanswered.
-func (a *asking) target(ctx context.Context, address string) found {
+// target asks an address, and a second time when it is unanswered. counted
+// says that the address is one whose first attempt the run waits for.
+func (a *asking) target(ctx context.Context, address string, counted bool) found {
+	over := func() {
+		if counted {
+			a.names.firstOver()
+		}
+	}
+
 	first, err := url.Parse(address)
 	if err != nil {
-		a.names.firstOver()
+		over()
 
 		return found{attempts: []attempt{{answer: Dead, what: err.Error()}}}
 	}
 
 	one := a.attempt(ctx, first)
-	a.names.firstOver()
+
+	over()
 
 	switch {
 	case len(one.asked) == 0:
@@ -635,6 +723,12 @@ func (f found) reply(given bool, over string) Reply {
 
 	for _, tried := range f.attempts {
 		reply.Asked = append(reply.Asked, tried.asked...)
+	}
+
+	if f.said != "" {
+		reply.Answer, reply.Detail = Unanswered, f.said
+
+		return reply
 	}
 
 	if f.undone == "" {
