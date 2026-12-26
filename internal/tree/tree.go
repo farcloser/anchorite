@@ -543,7 +543,10 @@ func inRepository(dir string) bool {
 
 func git(ctx context.Context, dir, subcommand string, arguments ...string) ([]byte, error) {
 	// #nosec G204 -- the arguments are this package's own.
-	command := exec.CommandContext(ctx, "git", append([]string{"-C", dir, subcommand}, arguments...)...)
+	// A short id that a file or a tree shares with a commit is the commit's,
+	// where a commit is what is named.
+	command := exec.CommandContext(ctx, "git",
+		append([]string{"-C", dir, "-c", "core.disambiguate=committish", subcommand}, arguments...)...)
 
 	var said bytes.Buffer
 

@@ -829,7 +829,8 @@ the same when they resolve to the same target, so one written to another part of
 page, or in another file, is the base's. A link of the base that an exclusion takes is
 none of its links: it goes no further there either.
 
-The base is a commit the repository holds, by any name git resolves to one. A name that
+The base is a commit the repository holds, by any name git resolves to one: a short id
+is a commit's where no other commit has it, whatever file or tree shares it. A name that
 resolves to no commit, a commit a shallow clone does not hold among them, is an error, and
 so is `-base` outside a repository: anchorite says so on standard error, checks the tree
 with no base, so that every refused and every unanswered link is held, and ends with

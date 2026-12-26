@@ -19,6 +19,9 @@
 package main_test
 
 import (
+	"crypto/sha1"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"net/http"
 	"os"
@@ -405,6 +408,67 @@ func TestTheBaseIsReadWholeFromADirectoryOfTheTree(t *testing.T) {
 
 	if code != 0 || stderr != "" {
 		t.Fatalf("status %d, standard error %q", code, stderr)
+	}
+}
+
+// A short id is a commit's name where no other commit has it: a file whose
+// id starts the same takes nothing from it.
+func TestAShortIDThatAFileSharesIsTheCommits(t *testing.T) {
+	t.Parallel()
+
+	host := serve(t, byPath)
+	dir := linking(t, quick, host.URL+"/403")
+	base := committed(t, dir)
+
+	named := exec.CommandContext(t.Context(), "git", "rev-parse", "HEAD")
+	named.Dir = dir
+	named.Env = environment()
+
+	out, err := named.Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// The shortest name git takes for an object.
+	const shortest = 4
+
+	whole := strings.TrimSpace(string(out))
+	short := whole[:shortest]
+	hash := sha1.New
+
+	if len(whole) != sha1.Size*2 {
+		hash = sha256.New
+	}
+
+	for number := 0; ; number++ {
+		content := strconv.Itoa(number)
+
+		object := hash()
+		fmt.Fprintf(object, "blob %d\x00%s", len(content), content)
+
+		if hex.EncodeToString(object.Sum(nil))[:shortest] != short {
+			continue
+		}
+
+		if err := os.WriteFile(filepath.Join(dir, "shares.txt"), []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+
+		break
+	}
+
+	// git holds the file from here on, with no commit of it.
+	git(t, dir, "add", "shares.txt")
+
+	code, report := asked(t, dir, "-base", short)
+
+	same(t, report, "README.md:1: "+host.URL+"/403: refused: 403 Forbidden\n"+
+		"    let through: "+base+" has this link already\n\n"+
+		"1 link in 1 file, 1 distinct: 0 alive, 0 dead, 1 refused, 0 unanswered, 0 excluded, 0 not asked\n"+
+		"0 held, 1 let through\n")
+
+	if code != 0 {
+		t.Fatalf("status %d", code)
 	}
 }
 
