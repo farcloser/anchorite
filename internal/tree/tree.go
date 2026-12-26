@@ -475,7 +475,7 @@ func (t *Tree) stored(ctx context.Context, names []string, yield func(File, erro
 		// on it for ever. Behind a launcher, as on Windows, stopping the
 		// launcher leaves git itself running: it ends when what it writes
 		// to is closed, and on Windows says that it could not write. Wait
-		// closes it too late: only once git has read all it is asked.
+		// closes it too late: only once all that is asked is written to git.
 		_, _ = speaks.WriteString(mark)
 
 		stop()
