@@ -699,30 +699,43 @@ func TestNoReplyIsUnanswered(t *testing.T) {
 	untrusted := httptest.NewTLSServer(http.NotFoundHandler())
 	t.Cleanup(untrusted.Close)
 
-	dir := linking(t, "again = \"20ms\"\ntimeout = \"400ms\"\n", closed, cut.URL+"/", quiet.URL+"/", untrusted.URL+"/")
+	unanswered := func(links map[string]reported, reasons map[string]string) {
+		t.Helper()
 
-	code, links := program(t, dir, nil)
-	if code != 1 || len(links) != 4 {
-		t.Fatalf("status %d, links %+v", code, links)
-	}
+		for address, why := range reasons {
+			got := links[address]
+			if got.Answer != "unanswered" || got.Outcome != "held" || len(got.Asked) != 2 {
+				t.Fatalf("%s: %+v", address, got)
+			}
 
-	for address, why := range map[string]string{
-		closed:              "no connection: ",
-		cut.URL + "/":       "no reply: ",
-		quiet.URL + "/":     "no reply within 400ms",
-		untrusted.URL + "/": "the TLS handshake did not complete: ",
-	} {
-		got := links[address]
-		if got.Answer != "unanswered" || got.Outcome != "held" || len(got.Asked) != 2 {
-			t.Fatalf("%s: %+v", address, got)
-		}
-
-		for _, one := range got.Asked {
-			if one.Status != 0 || !strings.HasPrefix(one.Detail, why) || one.URL != address {
-				t.Errorf("%s: %+v", address, one)
+			for _, one := range got.Asked {
+				if one.Status != 0 || !strings.HasPrefix(one.Detail, why) || one.URL != address {
+					t.Errorf("%s: %+v", address, one)
+				}
 			}
 		}
 	}
+
+	// Only the host that says nothing is to run into `timeout`. The others
+	// are asked in a run of their own, with one that a slow machine does not
+	// reach: a handshake has taken more than 400ms.
+	code, links := program(t, linking(t, quick, closed, cut.URL+"/", untrusted.URL+"/"), nil)
+	if code != 1 || len(links) != 3 {
+		t.Fatalf("status %d, links %+v", code, links)
+	}
+
+	unanswered(links, map[string]string{
+		closed:              "no connection: ",
+		cut.URL + "/":       "no reply: ",
+		untrusted.URL + "/": "the TLS handshake did not complete: ",
+	})
+
+	code, links = program(t, linking(t, "again = \"20ms\"\ntimeout = \"400ms\"\n", quiet.URL+"/"), nil)
+	if code != 1 || len(links) != 1 {
+		t.Fatalf("status %d, links %+v", code, links)
+	}
+
+	unanswered(links, map[string]string{quiet.URL + "/": "no reply within 400ms"})
 
 	late := links[quiet.URL+"/"]
 	same(t, late.Detail, "no reply within 400ms at "+late.Asked[0].At.Format(time.TimeOnly)+
