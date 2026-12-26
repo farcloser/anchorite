@@ -822,7 +822,8 @@ Whether the base has a link is decided by reading the base commit with the same 
 `extract` and `resolve` stages, under the run's own configuration, with nothing asked. A
 link the base has and the change writes a second time is not an addition: two links are
 the same when they resolve to the same target, so one written to another part of the
-page, or in another file, is the base's.
+page, or in another file, is the base's. A link of the base that an exclusion takes is
+none of its links: it goes no further there either.
 
 The base is a commit the repository holds, by any name git resolves to one. A name that
 resolves to no commit, a commit a shallow clone does not hold among them, is an error, and

@@ -197,7 +197,9 @@ func based(ctx context.Context, options Options, settings *config.Config, compla
 	base := basis{commit: files.Commit(), has: map[string]bool{}}
 
 	for _, written := range links(ctx, files, settings, nil, complain).Places {
-		if written.Target.Kind == resolve.Web {
+		// A link an exclusion takes is no link of the base's, as it is none
+		// of the checkout's.
+		if written.Excluded == nil && written.Target.Kind == resolve.Web {
 			base.has[written.Target.Link] = true
 		}
 	}

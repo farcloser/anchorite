@@ -176,6 +176,28 @@ func TestTheBaseIsReadUnderTheRunsConfiguration(t *testing.T) {
 	}
 }
 
+// A link of the base that an exclusion takes is none of the base's: the one
+// the change writes without it is an addition.
+func TestALinkTheBaseHasExcludedIsNotTheBases(t *testing.T) {
+	t.Parallel()
+
+	host := serve(t, byPath)
+	dir := linking(t, quick+"exclude = ['#skip$']\n", host.URL+"/403#skip")
+	base := committed(t, dir)
+
+	writing(t, dir, "README.md", host.URL+"/403#skip", host.URL+"/403")
+
+	code, report := asked(t, dir, "-base", base)
+
+	same(t, report, "README.md:3: "+host.URL+"/403: refused: 403 Forbidden\n\n"+
+		"2 links in 1 file, 2 distinct: 0 alive, 0 dead, 1 refused, 0 unanswered, 1 excluded, 0 not asked\n"+
+		"1 held, 0 let through\n")
+
+	if code != 1 {
+		t.Fatalf("status %d", code)
+	}
+}
+
 // tree: in a commit a symbolic link's content is the path it points at, and
 // it is not read.
 func TestASymbolicLinkOfTheBaseIsNotRead(t *testing.T) {
@@ -229,9 +251,12 @@ func TestTheBaseIsTheCommitNamed(t *testing.T) {
 		}
 	}
 
-	code, report := asked(t, dir, "-base", "HEAD")
-	if code != 0 || strings.Count(report, "let through: "+second+" has this link already") != 2 {
-		t.Fatalf("status %d, report:\n%s", code, report)
+	// The last name is the youngest commit whose message holds the text.
+	for _, name := range []string{"HEAD", ":/base"} {
+		code, report := asked(t, dir, "-base", name)
+		if code != 0 || strings.Count(report, "let through: "+second+" has this link already") != 2 {
+			t.Fatalf("%s: status %d, report:\n%s", name, code, report)
+		}
 	}
 }
 
@@ -269,7 +294,7 @@ func TestABaseThatIsNoCommit(t *testing.T) {
 	dir := linking(t, quick, host.URL+"/a")
 	committed(t, dir)
 
-	for _, base := range []string{"nothing", "HEAD:README.md", "HEAD^{tree}", "--all"} {
+	for _, base := range []string{"nothing", "HEAD:README.md", "HEAD^{tree}", "--all", "^HEAD"} {
 		code, report, stderr := start(t, dir, nil, "-base", base).ended(t)
 
 		same(t, report, "README.md:1: "+host.URL+"/a: refused: 403 Forbidden\n\n"+counted(1, 1, 0, 0, 1, 0))
