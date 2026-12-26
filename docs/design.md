@@ -141,7 +141,8 @@ anchorite version
 ```
 
 `check` asks the links and reports. `list` reports what `check` would ask and asks nothing.
-A `path` is a file or a directory of the tree; with none, the whole tree is read. A flag
+A `path` is a file or a directory of the tree, given from where the run starts or as an
+absolute path; with none, the whole tree is read, wherever in it the run starts. A flag
 takes one dash.
 
 | Flag | Meaning | Default |
@@ -222,7 +223,10 @@ no change.
 
 The text report has one line for each place a dead, a refused or an unanswered link is
 written, a second line under one that is let through, a line for each note, and two lines
-that count. Alive, excluded, not asked and skipped links have no line. Example:
+that count. Alive, excluded, not asked and skipped links have no line. A control
+character in a name or in a link is written as its code, `\x1b`, here, in what `list`
+prints and in what a run says on standard error: as it is, it would end the line or reach
+the terminal. So is a byte that is no UTF-8. Example:
 
 ```text
 docs/install.md:14: https://go.farcloser.world/gone: dead: 404 Not Found
@@ -278,13 +282,57 @@ to.
 Reports go to standard output. What anchorite has to say about itself goes to standard
 error: a file it could not read, a token it was not given, or that GitHub rejected.
 
+### What `list` prints
+
+`list` has one line for each place a link is written, whatever the link resolves to, a
+line for each note, and one line that counts. Example:
+
+```text
+README.md:3: docs/guide.md#install: tree
+README.md:4: https://go.farcloser.world/anchorite#top: web
+README.md:6: mailto:someone@farcloser.world: not asked: the scheme mailto
+README.md:7: https://wiki.farcloser.world/setup: excluded: '^https://wiki\.farcloser\.world/' (.lint-links.toml)
+README.md:7: ../outside.md: dead: leaves the tree
+note: exclude '^https://gone\.farcloser\.world/' matches no link (.lint-links.toml)
+
+5 links in 1 file, 5 distinct: 1 web, 1 tree, 1 excluded, 1 not asked, 1 dead
+```
+
+The link on a line is the link as resolved, with its query and its fragment: the text an
+`exclude` pattern is searched in. `web` and `tree` are the two kinds of target `check`
+would ask ([resolve](#resolve-what-a-link-points-at)). The lines are sorted as the
+report's are, and the files by their names, byte by byte, as git sorts them.
+
+With `-format json`, each distinct link has its `kind`, its `places` with the link as each
+writes it, and, when it is excluded, the `pattern` and the `config` file the pattern came
+from:
+
+```json
+{
+  "schema": 1,
+  "links": [
+    {
+      "link": "https://go.farcloser.world/anchorite",
+      "kind": "web",
+      "places": [{"file": "README.md", "line": 4,
+                  "written": "HTTPS://Go.Farcloser.World/anchorite#top"}]
+    }
+  ],
+  "notes": [{"exclude": "^https://gone\\.farcloser\\.world/", "config": ".lint-links.toml"}],
+  "count": {"written": 5, "files": 1, "distinct": 5, "web": 1, "tree": 1,
+            "excluded": 1, "not_asked": 1, "dead": 1}
+}
+```
+
+`list` holds nothing: its status is `0`, or `2` when the run was not complete.
+
 ### Exit status
 
 | Status | Meaning |
 |---|---|
 | `0` | The run was complete, and no link is held. |
 | `1` | The run was complete, and at least one link is held. |
-| `2` | The run was not complete: a wrong flag, a configuration that does not parse, a base that is no commit of the repository, a file that could not be read, a token that GitHub rejected. What could be checked is still reported. |
+| `2` | The run was not complete: a wrong flag, a configuration that does not parse, a base that is no commit of the repository, a path that names nothing in the tree, a file or a directory that could not be read, a token that GitHub rejected. What could be checked is still reported. |
 
 ## Facts the design rests on
 
@@ -420,6 +468,42 @@ error: a file it could not read, a token it was not given, or that GitHub reject
   `AnyKeys`: a child process given a local server's own certificate in that variable got
   `200` over TLS 1.3, and without the variable `certificate signed by unknown authority`.
 
+- **F22. github.com reads a bare address by cmark-gfm's rules, then links more in a pass
+  whose rules are not published; goldmark's Linkify follows neither.** cmark-gfm's
+  [autolink extension](https://github.com/github/cmark-gfm/blob/7fe8904ee31fa24b772ae565c4908b1394850de6/extensions/autolink.c#L38-L296)
+  starts an address at `http://` or `https://` after anything but a letter, and at `www.`
+  where a text starts or after a space, `*`, `_`, `~` or `(`, in both cases outside square
+  brackets. It ends one at a space or a `<`, less what closes a sentence around it: a
+  trailing `?`, `!`, `.`, `,`, `:`, `*`, `_`, `~`, `'` or `"`, a `)` with no `(` before
+  it, a `;`, and an entity whole. A host with an underscore in either of its last two
+  labels is none, unless it has more than ten dots. Rendered by GitHub's API
+  (`POST /markdown`) on 2026-12-25, `cmd/anchorite/testdata/corpus/bare.md` came out with
+  the 39 addresses these rules give it. Two things the source does not say: GitHub does
+  not link `ftp://`, which the source lists; and it links more, with other ends: an
+  address inside square brackets, a `www.` after any punctuation, an address in the text
+  of an HTML block among them. goldmark v1.8.8's Linkify
+  starts an address only after a space, `*`, `_`, `~` or `(`, wants a host that ends in a
+  dot and lower-case letters, ends one at a `|` or at a letter outside ASCII, and keeps a
+  trailing `;`, `'` or `"`: it read eight addresses of limen's book with the `;` that
+  follows them.
+  Rendered the same way on 2026-12-26, `www.md` and the last rows of `markdown.md`:
+  what comes before `www.` is the byte before it, whatever wrote it, so that a `*` a
+  backslash escapes starts an address and the end of a code span, a link, an image, an
+  autolink or inline HTML starts none; a destination has its entities read, then its
+  backslashes, so that `\&amp;` is `&`; an autolink between angle brackets has its
+  entities read and keeps its backslashes; a bare address keeps both. An entity is read
+  once: `&#38;amp;` is `&amp;` in a destination, in a reference and between angle
+  brackets.
+- **F23. On our clones, `anchorite list` and `lychee --dump` differ in six ways, each a
+  rule of this document.** Run on 2026-12-25 on 80 local clones of our six organizations,
+  as they were checked out and anchorite's own without its `testdata`, lychee 0.24.2 with
+  `--dump --hidden --include-mail` and no exclusion, each link counted with its file: both
+  find 2342. lychee alone finds 374: 342 in `.txt` files (F18); 27 in worktrees checked
+  out inside four clones, which are not of those trees ([tree](#tree-the-files)); 3
+  `data:` addresses in style sheets; and the `action` of 2 forms, which is where a form is
+  sent and no page. anchorite alone finds 22: the `src` of 21 `script` elements, and one
+  link that starts with `/` (F18). No address of F22's later pass is among them.
+
 ## The design
 
 ### Shape
@@ -432,37 +516,60 @@ tree  ->  extract  ->  resolve  ->  ask  ->  judge  ->  report
 files     links        targets      answers  outcomes
 ```
 
-`anchorite list` stops after `resolve`. `cmd/anchorite` holds the flags and nothing else.
+`anchorite list` stops after `resolve`. `cmd/anchorite` holds the flags and nothing else:
+`internal/run` takes a run through its stages, and `internal/config` reads the
+configuration.
 
 ### tree: the files
 
 A tree is a set of named files and their contents. There are two kinds:
 
 - **The checkout**: the files git tracks and the untracked ones it does not ignore
-  (`git ls-files --cached --others --exclude-standard`), read from disk.
+  (`git ls-files --cached --others --exclude-standard`), read from disk. A tracked file
+  the disk no longer has (`git ls-files --deleted`) is not in the checkout: git lists it
+  until the deletion is staged. Neither is a file a sparse checkout leaves out, which
+  `git ls-files -t` marks `S`. The disk says which: a file marked `S` by hand
+  (`git update-index --skip-worktree`) and still on disk is in the checkout, and so is a
+  tracked file under a directory that cannot be opened, which git lists as deleted and
+  which is then a file that could not be read.
 - **A commit**: the files of that commit (`git ls-tree -r`), read from git
   (`git cat-file --batch`). The base is one. Nothing is checked out.
 
 Both name a file as git does, which is what makes U5 exact (decision 9): whether a link's
 target exists is asked of the tree's list of names, never of the file system. A submodule
-is one name in that list, and none of its files is.
+is one name in that list, and none of its files is; so is a repository git does not track,
+a worktree checked out inside the clone among them. A symbolic link is one name too, and
+is not read: in a commit its content is the path it points at, and on disk it may point
+out of the tree.
 
+A directory is in a repository when it or a directory above it holds a `.git`. There, git
+failing ends the run with status `2`: the directory is never walked in git's place.
 Outside a repository the directory is walked as it is, hidden files included, and `-base`
-is an error.
+is an error. A directory under it that cannot be opened is an error too: the rest is
+read, and the run ends with status `2`.
 
 Files whose path matches an `exclude_path` pattern are not read. Of the rest, a file is
-read when its name ends in `.md`, `.markdown`, `.html` or `.htm` (F11).
+read when its name ends in `.md`, `.markdown`, `.html` or `.htm`, in any case (F11).
 
 ### extract: the links of a file
 
-- **Markdown** is parsed whole, as CommonMark with GitHub's autolinks (F8). A link is a
-  link node, an image, or an autolink. What sits in a code span or a code block is not a
-  link, and neither is a reference definition nothing refers to. HTML inside Markdown
-  goes to the HTML extractor.
+- **Markdown** is parsed whole, as CommonMark with GitHub's tables and autolinks (F8). A
+  link is a link node, an image, or an autolink. An address written bare is one where
+  cmark-gfm makes one, and ends where it ends it (F22, decision 19). What sits in a code
+  span or a code block is not a link, and neither is a reference definition nothing
+  refers to. HTML inside Markdown goes to the HTML extractor. An address is the one
+  GitHub's page links to (F22): in a destination an entity is the character it names,
+  read once, and a backslash before punctuation is that punctuation; between angle
+  brackets an entity is read and a backslash is itself; an address written bare is taken
+  as written.
 - **HTML**: `href` of `a` and `area`; `href` of `link`, except one whose `rel` is
   `preconnect` or `dns-prefetch`, which names a host and no page; `src` of `img`,
   `script`, `iframe`, `source`, `audio` and `video`; every address of a `srcset`; and
-  the address in a `meta http-equiv="refresh"`. A `base` element is honoured.
+  the address in a `meta http-equiv="refresh"`. A `base` element is honoured. An address
+  is read as a browser reads it, by
+  [the URL standard](https://url.spec.whatwg.org/#concept-basic-url-parser): without
+  the spaces and control characters around it, and without a tab or a line break inside
+  it. What a `noscript` holds is read: it is the page of a reader with no scripts.
 
 Each link carries its file and line. The parsers are decision 7's.
 
@@ -481,11 +588,20 @@ A link resolves to one of:
 
 A link that does not parse, and a path that leaves the tree, are dead at this stage.
 
+In an HTML file that has a `base` element, a relative link starts from the base's address
+and not from the file: a base on the web makes web targets of them, and a base that is a
+path names another place of the tree. The first `base` of a document is the one honoured.
+HTML inside Markdown has none: GitHub renders no `base`.
+
 `exclude` patterns are applied here, to the link as resolved, with its query and its
-fragment, as lychee applies them (F18). An excluded link is listed and counted, and goes
-no further. A pattern that excluded nothing in the run is named in the report (U7). It is
-a note and never changes the exit status: limen's baseline patterns match nothing in most
-repositories.
+fragment, as lychee applies them (F18): a web target in the form that makes two of them
+equal, a tree target as its path from the tree's root, and any other link as written. They
+are applied to every link, one that is not asked or is dead at this stage included, and
+the first pattern that matches is the one the report names. An excluded link is listed
+and counted, and goes no further. A pattern that excluded nothing is named in the report
+(U7) when the run read the whole tree; a run given paths did not read what the pattern
+may match, and names none. It is a note and never changes the exit status: limen's
+baseline patterns match nothing in most repositories.
 
 ### ask: the answer for a target
 
@@ -668,14 +784,15 @@ asks: the built binary, run as a child process.
 - **Time**: `again`, `timeout`, the intervals and `-patience` are settings, and the tests
   set them in milliseconds. `Retry-After` counts whole seconds, so those cases wait one.
 - **Extraction** has a corpus: documents with the links expected of each, the traps of F8
-  among them.
+  among them, and the bare addresses of F22 as GitHub's API renders them.
 - **Each row of the answers tables and each use case has a case named after it,** except
   the row of open point 4.
 
 Before limen's lane moves to anchorite, two comparisons are run on every one of our
 repositories, and every difference is explained in this document:
 
-- `anchorite list` against `lychee --dump`: the links found;
+- `anchorite list` against `lychee --dump`: the links found (F23 is that comparison on
+  2026-12-25);
 - on an Actions runner, with the job's token, the API's answer for each GitHub link
   against its page's: the table of shapes holds only as far as the two agree.
 
@@ -749,7 +866,8 @@ Unchanged: neither lychee nor anchorite asks a link to a name reserved for examp
 
 ## Decisions
 
-All dated 2026-12-24. Each says what was decided, what was rejected, and why.
+Dated 2026-12-24 unless one gives its own date. Each says what was decided, what was
+rejected, and why.
 
 1. **Four answers, and no list of accepted statuses.** Rejected: two answers and a list of
    statuses to count as alive, which is lychee's model. A status on such a list is
@@ -822,6 +940,14 @@ All dated 2026-12-24. Each says what was decided, what was rejected, and why.
 18. **A name reserved for examples is not asked** (F19). A link to `example.com` is
     written to be read, not followed, and lychee leaves it out too (F18). Rejected:
     asking it, which makes a dead link of every example under `.test` or `.invalid`.
+19. **A bare address is read by cmark-gfm's rules, written in anchorite** (2026-12-25,
+    F22). An
+    address read with the `;` after it is asked with it, and found dead. Rejected:
+    goldmark's Linkify, which stays for mail addresses alone, since those are not asked;
+    Linkify with other expressions, which moves where an address starts and not where it
+    ends; and github.com's later pass, whose rules are not published. An address that
+    pass alone links is not listed, and our repositories have none (F23). `ftp://` is not
+    read bare, as on github.com.
 
 ## Open points
 
