@@ -571,10 +571,8 @@ func TestA401AndA403AreRefused(t *testing.T) {
 func TestA408AndA5xxAreUnansweredAndAskedAgain(t *testing.T) {
 	t.Parallel()
 
-	const again = 300 * time.Millisecond
-
 	host := serve(t, byPath)
-	dir := linking(t, "again = \"300ms\"\n", host.URL+"/408", host.URL+"/500", host.URL+"/503", host.URL+"/599")
+	dir := linking(t, quick, host.URL+"/408", host.URL+"/500", host.URL+"/503", host.URL+"/599")
 
 	code, report := asked(t, dir)
 
@@ -588,12 +586,34 @@ func TestA408AndA5xxAreUnansweredAndAskedAgain(t *testing.T) {
 		t.Fatalf("status %d", code)
 	}
 
-	// The host sees the first request later than it left, by the time a
-	// connection takes, and the second on the connection there is by then.
 	for _, path := range []string{"/408", "/500", "/503", "/599"} {
-		if times := host.to(path); len(times) != 2 || times[1].Sub(times[0]) < again-50*time.Millisecond {
+		if times := host.to(path); len(times) != 2 {
 			t.Fatalf("%s was asked at %v", path, times)
 		}
+	}
+}
+
+// The second request is made no sooner than `again` after the first.
+func TestTheSecondRequestWaitsForAgain(t *testing.T) {
+	t.Parallel()
+
+	const again = 2 * time.Second
+
+	host := serve(t, byPath)
+	link := host.URL + "/503"
+
+	code, links := program(t, linking(t, "again = \""+again.String()+"\"\n", link), nil)
+
+	got, times := links[link], host.to("/503")
+	if code != 1 || len(got.Asked) != 2 || len(times) != 2 {
+		t.Fatalf("status %d, reported %+v, asked at %v", code, got, times)
+	}
+
+	// The host sees a request later than it left, by a time that nothing
+	// bounds: only the run says when the first left. It says so to the
+	// second, which is why `again` is two.
+	if left := got.Asked[0].At; times[1].Before(left.Add(again)) {
+		t.Fatalf("the first request left at %s, and the second came at %s", left, times[1])
 	}
 }
 

@@ -880,6 +880,8 @@ asks: the built binary, run as a child process.
   so a document that is not what the tests expect fails them.
 - **Time**: `again`, `timeout`, the intervals and `-patience` are settings, and the tests
   set them in milliseconds. `Retry-After` counts whole seconds, so those cases wait one.
+  A report gives the time of a request to the second, and it is all that says when a
+  request left: the cases that hold a second request to `again` after the first wait two.
 - **Extraction** has a corpus: documents with the links expected of each, the traps of F8
   among them, and the bare addresses of F22 as GitHub's API renders them.
 - **Each row of the answers tables and each use case has a case named after it.** The row
