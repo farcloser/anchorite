@@ -831,6 +831,11 @@ so is `-base` outside a repository: anchorite says so on standard error, checks 
 with no base, so that every refused and every unanswered link is held, and ends with
 status `2`.
 
+A base is as large as the tree, and a run with one holds no more than a run without: its
+files are read one at a time, and of what they write only the targets are kept. A file of
+the base that git cannot give is an error too: the base ends there, a link that only a
+later file of it writes is held, and the run ends with status `2`.
+
 ### report: what is printed
 
 The report is built from the judged links in one pass, sorted by file and line, in the

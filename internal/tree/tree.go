@@ -10,11 +10,13 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"iter"
 	"os"
 	"os/exec"
 	"path"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 )
@@ -55,11 +57,10 @@ type Tree struct {
 	held   map[string]bool
 	folded map[string]string
 	// commit is the short id of the commit the tree is of, objects the
-	// object of each of its files that has content of its own, and contents
-	// the files Fetch read. A checkout has none of the three.
-	commit   string
-	objects  map[string]string
-	contents map[string][]byte
+	// object of each of its files that has content of its own. A checkout
+	// has neither.
+	commit  string
+	objects map[string]string
 }
 
 // Found is what a tree has under a name.
@@ -148,7 +149,7 @@ func Open(ctx context.Context, dir string) (*Tree, error) {
 }
 
 // At returns the tree of a commit of the repository dir is in: the files of
-// that commit, read from git by Fetch. Nothing is checked out.
+// that commit, which Read reads from git. Nothing is checked out.
 func At(ctx context.Context, dir, commit string) (*Tree, error) {
 	dir, err := physical(dir)
 	if err != nil {
@@ -195,7 +196,7 @@ func At(ctx context.Context, dir, commit string) (*Tree, error) {
 	// its tree is opened at its root.
 	files := &Tree{
 		dir: filepath.FromSlash(root), root: filepath.FromSlash(root), commit: short,
-		objects: map[string]string{}, contents: map[string][]byte{},
+		objects: map[string]string{},
 	}
 
 	for entry := range strings.SplitSeq(string(listed), "\x00") {
@@ -221,7 +222,8 @@ func At(ctx context.Context, dir, commit string) (*Tree, error) {
 
 const (
 	// entryFields is the fields `git ls-tree` writes before a name, and
-	// regular what the mode of a file with content of its own starts with.
+	// `git cat-file --batch` before an object; regular is what the mode of a
+	// file with content of its own starts with.
 	entryFields = 3
 	regular     = "100"
 )
@@ -232,65 +234,30 @@ func (t *Tree) Commit() string {
 	return t.commit
 }
 
-// Fetch reads the named files of a commit from git, at once, for Read to
-// give. A checkout's files are read from disk as Read is asked for them, and
-// Fetch does nothing.
-func (t *Tree) Fetch(ctx context.Context, names []string) error {
-	var wanted []string
+// File is a file of a tree, with its content.
+type File struct {
+	Name    string
+	Content []byte
+}
 
-	for _, name := range names {
-		if _, has := t.objects[name]; has {
-			wanted = append(wanted, name)
+// Read gives each named file in turn, in the order named, with its content
+// or with what kept it from being read: ErrNoContent for a name that has no
+// content of its own. A checkout's files are read from disk and a commit's
+// from git, one held at a time. When git fails, its error comes with no
+// file, and nothing comes after it.
+func (t *Tree) Read(ctx context.Context, names []string) iter.Seq2[File, error] {
+	if t.commit != "" {
+		return func(yield func(File, error) bool) { t.stored(ctx, names, yield) }
+	}
+
+	return func(yield func(File, error) bool) {
+		for _, name := range names {
+			content, err := t.onDisk(name)
+			if !yield(File{Name: name, Content: content}, err) {
+				return
+			}
 		}
 	}
-
-	if len(wanted) == 0 {
-		return nil
-	}
-
-	var asked, said bytes.Buffer
-
-	for _, name := range wanted {
-		asked.WriteString(t.objects[name] + "\n")
-	}
-
-	// #nosec G204 -- the arguments are this package's own.
-	command := exec.CommandContext(ctx, "git", "-C", t.root, "cat-file", "--batch")
-	command.Stdin = &asked
-	command.Stderr = &said
-
-	out, err := command.Output()
-	if err != nil {
-		return fmt.Errorf("git cat-file: %w: %s: %w", err, strings.TrimSpace(said.String()), ErrGit)
-	}
-
-	// For each object, a line with its name, its type and its size, then
-	// its content and a line feed.
-	answers := bufio.NewReader(bytes.NewReader(out))
-
-	for _, name := range wanted {
-		var (
-			object, kind string
-			size         int
-		)
-
-		if _, err := fmt.Fscanf(answers, "%s %s %d\n", &object, &kind, &size); err != nil {
-			return fmt.Errorf("git cat-file: %s: %w: %w", name, err, ErrGit)
-		}
-
-		content := make([]byte, size)
-		if _, err := io.ReadFull(answers, content); err != nil {
-			return fmt.Errorf("git cat-file: %s: %w: %w", name, err, ErrGit)
-		}
-
-		if _, err := answers.Discard(1); err != nil {
-			return fmt.Errorf("git cat-file: %s: %w: %w", name, err, ErrGit)
-		}
-
-		t.contents[name] = content
-	}
-
-	return nil
 }
 
 // planted returns the tree with its names indexed.
@@ -372,21 +339,12 @@ func (t *Tree) Name(given string) (string, error) {
 	return name, nil
 }
 
-// Read returns the content of a named file, or ErrNoContent for a name that
-// has none of its own. Of a commit it gives what Fetch read.
-func (t *Tree) Read(name string) ([]byte, error) {
-	if t.commit != "" {
-		content, fetched := t.contents[name]
-		if !fetched {
-			return nil, fmt.Errorf("%s: %w", name, ErrNoContent)
-		}
+// onDisk returns the content of a named file of a checkout, or ErrNoContent
+// for a name that has none of its own.
+func (t *Tree) onDisk(name string) ([]byte, error) {
+	where := filepath.Join(t.root, filepath.FromSlash(name))
 
-		return content, nil
-	}
-
-	onDisk := filepath.Join(t.root, filepath.FromSlash(name))
-
-	info, err := os.Lstat(onDisk)
+	info, err := os.Lstat(where)
 	if err != nil {
 		return nil, fmt.Errorf("reading a file of the tree: %w", err)
 	}
@@ -395,9 +353,155 @@ func (t *Tree) Read(name string) ([]byte, error) {
 		return nil, fmt.Errorf("%s: %w", name, ErrNoContent)
 	}
 
-	content, err := os.ReadFile(onDisk) // #nosec G304 -- the name is one of the tree's own.
+	content, err := os.ReadFile(where) // #nosec G304 -- the name is one of the tree's own.
 	if err != nil {
 		return nil, fmt.Errorf("reading a file of the tree: %w", err)
+	}
+
+	return content, nil
+}
+
+// stored gives the named files of a commit as git writes them out.
+func (t *Tree) stored(ctx context.Context, names []string, yield func(File, error) bool) {
+	var asked bytes.Buffer
+
+	for _, name := range names {
+		if object, has := t.objects[name]; has {
+			asked.WriteString(object + "\n")
+		}
+	}
+
+	ctx, stop := context.WithCancel(ctx)
+	defer stop()
+
+	// #nosec G204 -- the arguments are this package's own.
+	command := exec.CommandContext(ctx, "git", "-C", t.root, "cat-file", "--batch")
+	command.Stdin = &asked
+
+	// git's standard error is a pipe the run writes to as well: its mark
+	// there parts what git said before a stop from what it says of it.
+	heard, speaks, err := os.Pipe()
+	if err != nil {
+		yield(File{}, fmt.Errorf("git cat-file: %w: %w", err, ErrGit))
+
+		return
+	}
+
+	defer func() { _ = heard.Close() }()
+
+	command.Stderr = speaks
+
+	said := make(chan string, 1)
+
+	go func() {
+		// To the mark, or to the end when git ended by itself.
+		words, _ := bufio.NewReader(heard).ReadString(mark[0])
+
+		said <- strings.TrimSuffix(words, mark)
+	}()
+
+	answers, err := command.StdoutPipe()
+	if err == nil {
+		err = command.Start()
+	}
+
+	if err != nil {
+		_ = speaks.Close()
+
+		yield(File{}, fmt.Errorf("git cat-file: %w: %w", err, ErrGit))
+
+		return
+	}
+
+	wanted, err := t.answered(bufio.NewReader(answers), names, yield)
+	if !wanted || err != nil {
+		// git is still writing what nobody reads any more, and would wait
+		// on it for ever. Behind a launcher, as on Windows, stopping the
+		// launcher leaves git itself running: it ends when what it writes
+		// to is closed, and on Windows says that it could not write. Wait
+		// closes it too late: only once git has read all it is asked.
+		_, _ = speaks.WriteString(mark)
+
+		stop()
+
+		_ = answers.Close()
+	}
+
+	_ = speaks.Close()
+
+	if gone := command.Wait(); wanted && err == nil {
+		err = gone
+	}
+
+	if !wanted || err == nil {
+		return
+	}
+
+	if more := strings.TrimSpace(<-said); more != "" {
+		err = fmt.Errorf("%w: %s", err, more)
+	}
+
+	yield(File{}, fmt.Errorf("git cat-file: %w: %w", err, ErrGit))
+}
+
+// mark is what a run writes on git's standard error when it stops git: a
+// byte no message of git's holds.
+const mark = "\x00"
+
+// answered gives each named file from what `git cat-file --batch` answers,
+// and returns false once the reader wants no more.
+func (t *Tree) answered(answers *bufio.Reader, names []string, yield func(File, error) bool) (bool, error) {
+	for _, name := range names {
+		if _, has := t.objects[name]; !has {
+			if !yield(File{Name: name}, fmt.Errorf("%s: %w", name, ErrNoContent)) {
+				return false, nil
+			}
+
+			continue
+		}
+
+		content, err := answer(answers)
+		if err != nil {
+			return true, fmt.Errorf("%s: %w", name, err)
+		}
+
+		if !yield(File{Name: name, Content: content}, nil) {
+			return false, nil
+		}
+	}
+
+	return true, nil
+}
+
+// errNoObject is a line of `git cat-file --batch` that starts no object: of
+// one git does not have, it says so there.
+var errNoObject = errors.New("is no object")
+
+// answer reads one object of what `git cat-file --batch` answers: a line
+// with its name, its type and its size, then its content and a line feed.
+func answer(answers *bufio.Reader) ([]byte, error) {
+	line, err := answers.ReadString('\n')
+	if err != nil {
+		return nil, fmt.Errorf("the line of an object: %w", err)
+	}
+
+	fields := strings.Fields(line)
+	if len(fields) != entryFields {
+		return nil, fmt.Errorf("%q: %w", strings.TrimSpace(line), errNoObject)
+	}
+
+	size, err := strconv.Atoi(fields[2])
+	if err != nil {
+		return nil, fmt.Errorf("%q: %w", strings.TrimSpace(line), errNoObject)
+	}
+
+	content := make([]byte, size)
+	if _, err := io.ReadFull(answers, content); err != nil {
+		return nil, fmt.Errorf("the content of an object: %w", err)
+	}
+
+	if _, err := answers.Discard(1); err != nil {
+		return nil, fmt.Errorf("the end of an object: %w", err)
 	}
 
 	return content, nil

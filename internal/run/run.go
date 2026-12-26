@@ -196,13 +196,15 @@ func based(ctx context.Context, options Options, settings *config.Config, compla
 
 	base := basis{commit: files.Commit(), has: map[string]bool{}}
 
-	for _, written := range links(ctx, files, settings, nil, complain).Places {
+	// A base is as large as the tree: of what it writes, only the targets
+	// are kept.
+	read(ctx, files, settings, nil, complain, func(written report.Place) {
 		// A link an exclusion takes is no link of the base's, as it is none
 		// of the checkout's.
 		if written.Excluded == nil && written.Target.Kind == resolve.Web {
 			base.has[written.Target.Link] = true
 		}
-	}
+	})
 
 	return base
 }
@@ -302,24 +304,31 @@ func (e *exclusions) unused() []config.Pattern {
 	return none
 }
 
-// links reads the files of a tree that the paths name and returns every
-// place one of them writes a link.
+// links returns every place a file of the tree that the paths name writes a
+// link.
 func links(
 	ctx context.Context, files *tree.Tree, settings *config.Config, paths []string, complain func(error),
 ) report.Listing {
 	var listing report.Listing
 
+	listing.Files, listing.Unused = read(ctx, files, settings, paths, complain, func(written report.Place) {
+		listing.Places = append(listing.Places, written)
+	})
+
+	return listing
+}
+
+// read reads the files of a tree that the paths name, one at a time, and
+// gives each place one of them writes a link to take, in order. It returns
+// how many files it read, and the exclusions that took no link out.
+func read(
+	ctx context.Context, files *tree.Tree, settings *config.Config, paths []string, complain func(error),
+	take func(report.Place),
+) (int, []config.Pattern) {
+	count := 0
 	excluded := exclusions{patterns: settings.Exclude, used: make([]bool, len(settings.Exclude))}
-	names := chosen(files, settings, paths, complain)
 
-	if err := files.Fetch(ctx, names); err != nil {
-		complain(err)
-
-		return listing
-	}
-
-	for _, name := range names {
-		content, err := files.Read(name)
+	for file, err := range files.Read(ctx, chosen(files, settings, paths, complain)) {
 		if err != nil {
 			if !errors.Is(err, tree.ErrNoContent) {
 				complain(err)
@@ -328,20 +337,20 @@ func links(
 			continue
 		}
 
-		listing.Files++
+		count++
 
-		for _, written := range places(name, content) {
+		for _, written := range places(file.Name, file.Content) {
 			written.Excluded = excluded.of(written.Target.Full)
-			listing.Places = append(listing.Places, written)
+			take(written)
 		}
 	}
 
 	// A run on a part of the tree does not say what the rest would match.
-	if len(paths) == 0 {
-		listing.Unused = excluded.unused()
+	if len(paths) != 0 {
+		return count, nil
 	}
 
-	return listing
+	return count, excluded.unused()
 }
 
 // places returns each place a file writes a link, with what the link
