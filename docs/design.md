@@ -300,7 +300,8 @@ with the `pattern` and the `config` file it came from, `not asked`, with why as 
 `detail`, or `skipped`.
 
 Reports go to standard output. What anchorite has to say about itself goes to standard
-error: a file it could not read, a token it was not given, or that GitHub rejected.
+error: a file it could not read, a token it was not given, that is none, or that GitHub
+rejected.
 
 ### What `list` prints
 
@@ -352,7 +353,7 @@ from:
 |---|---|
 | `0` | The run was complete, and no link is held. |
 | `1` | The run was complete, and at least one link is held. |
-| `2` | The run was not complete: a wrong flag, a configuration that does not parse, a base that is no commit of the repository, a path that names nothing in the tree, a file or a directory that could not be read, a token that GitHub rejected, an address of GitHub's that is none or that the token may not go to, an interrupt. What could be checked is still reported. |
+| `2` | The run was not complete: a wrong flag, a configuration that does not parse, a base that is no commit of the repository, a path that names nothing in the tree, a file or a directory that could not be read, a token that is none or that GitHub rejected, an address of GitHub's that is none or that the token may not go to, an interrupt. What could be checked is still reported. |
 
 ## Facts the design rests on
 
@@ -803,7 +804,9 @@ Actions gives a job ([Environment](#environment);
 The token is read from the environment, sent to the API's address and to nothing else,
 and never printed. It is sent over `https` only, or to a loopback address, which no
 network carries: an API address that is neither is an error, and so is a variable that
-holds no `http` or `https` address. anchorite says so on standard error, asks GitHub's
+holds no `http` or `https` address. So is a token that holds a space or a control
+character, a line feed at its end among them: it is no token, no request carries it, and
+it is not sent. anchorite says so on standard error, asks GitHub's
 links as pages, and ends with status `2`. Without a token, every GitHub link is a web
 target, and anchorite says so once, on standard error, in a run that has a link the API
 would have answered for.

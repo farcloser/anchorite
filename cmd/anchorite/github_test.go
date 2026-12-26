@@ -1082,6 +1082,46 @@ func TestTheTokenIsNotSentInTheClear(t *testing.T) {
 	}
 }
 
+// A token that holds a space or a control character is none: a line feed at
+// its end is how a file's last line is pasted. No request carries it, and a
+// run that sent none would end as one that had asked.
+func TestATokenThatIsNoneIsNotSent(t *testing.T) {
+	t.Parallel()
+
+	site := hub(t, map[string]string{"o/r": there})
+	site.page = http.StatusForbidden
+	link := site.pages.URL + "/o/r"
+
+	for _, wrong := range []string{
+		token + "\n", token + "\r\n", " " + token, token + " " + token, token + "\t", token + "\x7f", token + "\u00a0",
+	} {
+		dir := linking(t, quick, link)
+		base := committed(t, dir)
+
+		code, report, stderr := start(t, dir, append(site.env(), "GH_TOKEN="+wrong), "-base", base).ended(t)
+
+		same(t, stderr, "anchorite: GH_TOKEN holds a space or a control character: it is no token, and is not sent\n")
+		same(t, report, "README.md:1: "+link+": refused: 403 Forbidden\n"+
+			"    let through: "+base+" has this link already\n\n"+
+			"1 link in 1 file, 1 distinct: 0 alive, 0 dead, 1 refused, 0 unanswered, 0 excluded, 0 not asked\n"+
+			"0 held, 1 let through\n")
+
+		if code != 2 {
+			t.Fatalf("%q: status %d", wrong, code)
+		}
+	}
+
+	if posts := site.posted(); len(posts) != 0 {
+		t.Fatalf("the API was asked: %+v", posts)
+	}
+
+	for _, page := range site.paged() {
+		if page.authorization != "" {
+			t.Errorf("%s was sent %q", page.path, page.authorization)
+		}
+	}
+}
+
 // The addresses default to GitHub's own, and the address of the pages is
 // read as a browser reads one: in any case, with or without a slash at its
 // end.

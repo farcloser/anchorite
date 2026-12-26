@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"go.farcloser.world/xhttp/retry"
 )
@@ -42,6 +43,9 @@ var (
 	// ErrCarried is an address of the API's that a network would carry the
 	// token to in the clear.
 	ErrCarried = errors.New("the token is sent over https only, or to a loopback address")
+	// ErrNoToken is a token that holds what no token has, and that no
+	// request carries: a line feed at its end, as a file's last line has.
+	ErrNoToken = errors.New("GH_TOKEN holds a space or a control character: it is no token, and is not sent")
 )
 
 // GitHub is where a run asks GitHub about a link, and as whom.
@@ -83,6 +87,10 @@ func At(token, api, server string) (GitHub, error) {
 
 	if loop, _ := netip.ParseAddr(asked.Hostname()); asked.Scheme != secure && !loop.IsLoopback() {
 		return hub, fmt.Errorf("GITHUB_GRAPHQL_URL %s: %w", api, ErrCarried)
+	}
+
+	if strings.ContainsFunc(token, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) {
+		return hub, ErrNoToken
 	}
 
 	hub.Token, hub.API = token, asked
