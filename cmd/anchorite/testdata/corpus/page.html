@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html>
+<head>
+<title>A page</title>
+<link rel="stylesheet" href="style.css">
+<link rel="preconnect" href="https://preconnect.farcloser.world">
+<link rel="DNS-Prefetch" href="//prefetch.farcloser.world">
+<link rel="preload preconnect" href="https://both.farcloser.world">
+<link rel="icon" href="/favicon.ico">
+<link href="no-rel.css">
+<meta http-equiv="refresh" content="5; url=https://refresh.farcloser.world/next">
+<meta http-equiv="Content-Type" content="text/html; url=not-a-refresh.html">
+<meta name="refresh" content="5; url=not-http-equiv.html">
+<script src="app.js"></script>
+<script>
+document.write('<a href="written-by-script.html">');
+</script>
+</head>
+<body>
+<a href="page.html">a</a>
+<A HREF="upper.html">upper</A>
+<a href=unquoted.html>unquoted</a>
+<a href="  spaced.html
+">spaced</a>
+<a href="query.html?a=1&amp;b=2">entity</a>
+<a href="first.html" href="second.html">two attributes</a>
+<a name="anchor">no address</a>
+<a href="">empty</a>
+<a href="#part">fragment</a>
+<map><area href="area.html"></map>
+<img src="image.png">
+<img srcset="one.png 1x, two.png 2x">
+<picture><source src="source.webp" srcset="wide.webp 800w, narrow.webp 400w"><img src="fallback.png"></picture>
+<iframe src="frame.html"></iframe>
+<audio src="sound.ogg"></audio>
+<video src="film.webm" poster="poster-is-not-listed.png"></video>
+<form action="form-is-not-listed.html"><input type="image" src="input-is-not-listed.png"></form>
+<object data="object-is-not-listed.swf"></object>
+<embed src="embed-is-not-listed.swf">
+<!-- <a href="commented.html">commented</a> -->
+<a
+  href="tag-starts-above.html">the line is the tag's</a>
+<br/><img src="self-closing.png"/>
+<a href="https://tab.farcloser.world/pa&#9;th">a tab inside</a>
+<a href="line
+break.html">a line break inside</a>
+<noscript><link rel="stylesheet" href="noscript.css"><img src="noscript.png"></noscript>
+<a href="after-noscript.html">after a noscript</a>
+</body>
+</html>

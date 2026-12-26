@@ -65,3 +65,25 @@
 #   unshipped:                       # the main packages under cmd/ no release ships (book/releasing.md):
 #     - ./cmd/gen                    #   built and run from the tree; one command per entry, read by
 #                                    #   limen's workflows rule, nothing for golangci-lint
+
+golangci:
+  linters:
+    settings:
+      depguard:
+        rules:
+          main:
+            allow:
+              - github.com/yuin/goldmark
+              - go.farcloser.world/toml
+              - golang.org/x/net/html
+      # The reports' keys are written with underscores (docs/design.md).
+      tagliatelle:
+        case:
+          rules:
+            json: snake
+
+commands:
+  unshipped:
+    # No release ships it yet: it leaves this list for .release-go.yaml's
+    # builds once `anchorite check` is written.
+    - ./cmd/anchorite

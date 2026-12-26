@@ -1,0 +1,239 @@
+// Package run is a run of anchorite, from the files of a tree to the report.
+package run
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"path"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"go.farcloser.world/anchorite/internal/config"
+	"go.farcloser.world/anchorite/internal/extract"
+	"go.farcloser.world/anchorite/internal/report"
+	"go.farcloser.world/anchorite/internal/resolve"
+	"go.farcloser.world/anchorite/internal/tree"
+)
+
+const (
+	// Complete is the exit status of a run that read everything it was asked to.
+	Complete = 0
+	// Incomplete is the exit status of a run that could not: a configuration
+	// that does not parse, a file that could not be read.
+	Incomplete = 2
+)
+
+// ErrNoFile is a path the run was given that names nothing in the tree.
+var ErrNoFile = errors.New("no such file in the tree")
+
+// Options is what a run was told.
+type Options struct {
+	// Dir is the directory the run starts in.
+	Dir string
+	// Configs is the configuration files, in the order they are merged.
+	Configs []string
+	// Paths is the files and directories to read; none is the whole tree.
+	Paths  []string
+	Format report.Format
+}
+
+// List reports what a check would ask, and asks nothing. It returns the exit
+// status.
+func List(ctx context.Context, options Options, stdout, stderr io.Writer) int {
+	status := Complete
+	complain := func(err error) {
+		status = Incomplete
+
+		report.Complain(stderr, err)
+	}
+
+	settings, err := config.Load(options.Configs)
+	if err != nil {
+		complain(err)
+
+		return status
+	}
+
+	files, err := tree.Open(ctx, options.Dir)
+	if err != nil {
+		complain(err)
+
+		return status
+	}
+
+	for _, unread := range files.Unread() {
+		complain(unread)
+	}
+
+	listing := links(files, settings, options.Paths, complain)
+
+	if err := report.List(stdout, options.Format, listing); err != nil {
+		complain(err)
+	}
+
+	return status
+}
+
+// exclusions is the exclude patterns of a run, and which of them took a link
+// out.
+type exclusions struct {
+	patterns []config.Pattern
+	used     []bool
+}
+
+// of returns the first pattern found in a link as resolved, or nil.
+func (e *exclusions) of(link string) *config.Pattern {
+	for position, pattern := range e.patterns {
+		if pattern.Expression.MatchString(link) {
+			e.used[position] = true
+
+			return &e.patterns[position]
+		}
+	}
+
+	return nil
+}
+
+func (e *exclusions) unused() []config.Pattern {
+	var none []config.Pattern
+
+	for position, pattern := range e.patterns {
+		if !e.used[position] {
+			none = append(none, pattern)
+		}
+	}
+
+	return none
+}
+
+// links reads the files of a tree that the paths name and returns every
+// place one of them writes a link.
+func links(files *tree.Tree, settings *config.Config, paths []string, complain func(error)) report.Listing {
+	var listing report.Listing
+
+	excluded := exclusions{patterns: settings.Exclude, used: make([]bool, len(settings.Exclude))}
+
+	for _, name := range chosen(files, settings, paths, complain) {
+		content, err := files.Read(name)
+		if err != nil {
+			if !errors.Is(err, tree.ErrNoContent) {
+				complain(err)
+			}
+
+			continue
+		}
+
+		listing.Files++
+
+		for _, written := range places(name, content) {
+			written.Excluded = excluded.of(written.Target.Full)
+			listing.Places = append(listing.Places, written)
+		}
+	}
+
+	// A run on a part of the tree does not say what the rest would match.
+	if len(paths) == 0 {
+		listing.Unused = excluded.unused()
+	}
+
+	return listing
+}
+
+// places returns each place a file writes a link, with what the link
+// resolves to there, in the order the file writes them.
+func places(name string, content []byte) []report.Place {
+	var (
+		written []extract.Link
+		base    string
+	)
+
+	if markdown(name) {
+		written = extract.Markdown(content)
+	} else {
+		written, base, _ = extract.HTML(content)
+	}
+
+	found := make([]report.Place, 0, len(written))
+
+	for _, link := range written {
+		found = append(found, report.Place{
+			File: name, Line: link.Line, Written: link.Text,
+			Target: resolve.Resolve(name, base, link.Text),
+		})
+	}
+
+	return found
+}
+
+// chosen returns the names of the files to read: those under one of the
+// paths, or all of them when there is no path, that are Markdown or HTML and
+// that no exclude_path pattern takes out.
+func chosen(files *tree.Tree, settings *config.Config, paths []string, complain func(error)) []string {
+	under := named(files, paths, complain)
+
+	var names []string
+
+	for _, name := range files.Names() {
+		asked := len(paths) == 0 || slices.ContainsFunc(under, func(root string) bool { return inside(name, root) })
+		if !asked || (!markdown(name) && !hypertext(name)) {
+			continue
+		}
+
+		excluded := func(pattern config.Pattern) bool { return pattern.Expression.MatchString(name) }
+		if !slices.ContainsFunc(settings.ExcludePath, excluded) {
+			names = append(names, name)
+		}
+	}
+
+	return names
+}
+
+// named returns the names in the tree of the paths a run was given, less
+// those that name nothing there.
+func named(files *tree.Tree, paths []string, complain func(error)) []string {
+	under := make([]string, 0, len(paths))
+
+	for _, given := range paths {
+		name, err := files.Name(given)
+		if err != nil {
+			complain(err)
+
+			continue
+		}
+
+		// A path that ends with a slash names a directory.
+		directory := strings.HasSuffix(filepath.ToSlash(given), "/")
+		holds := func(file string) bool { return inside(file, name) && (file != name || !directory) }
+
+		if name != "." && !slices.ContainsFunc(files.Names(), holds) {
+			complain(fmt.Errorf("%s: %w", given, ErrNoFile))
+
+			continue
+		}
+
+		under = append(under, name)
+	}
+
+	return under
+}
+
+// inside tells whether a file of the tree is the named one, or under the
+// named directory.
+func inside(file, name string) bool {
+	return name == "." || file == name || strings.HasPrefix(file, name+"/")
+}
+
+func markdown(name string) bool {
+	extension := strings.ToLower(path.Ext(name))
+
+	return extension == ".md" || extension == ".markdown"
+}
+
+func hypertext(name string) bool {
+	extension := strings.ToLower(path.Ext(name))
+
+	return extension == ".html" || extension == ".htm"
+}

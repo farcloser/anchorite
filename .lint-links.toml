@@ -1,0 +1,5 @@
+exclude_path = [
+  # The documents the tests read: their links are cases, written to point
+  # nowhere.
+  'testdata/',
+]
