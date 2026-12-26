@@ -40,9 +40,9 @@ const (
 var (
 	// ErrNoAddress is a variable that holds no web address.
 	ErrNoAddress = errors.New("no address")
-	// ErrCarried is an address of the API's that a network would carry the
+	// ErrCarried is an address of the API's that a network would carry a
 	// token to in the clear.
-	ErrCarried = errors.New("the token is sent over https only, or to a loopback address")
+	ErrCarried = errors.New("the API is asked over https only, or at a loopback address")
 	// ErrNoToken is a token that holds what no token has, and that no
 	// request carries: a line feed at its end, as a file's last line has.
 	ErrNoToken = errors.New("GH_TOKEN holds a space or a control character: it is no token, and is not sent")

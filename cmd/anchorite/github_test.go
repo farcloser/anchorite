@@ -1053,8 +1053,8 @@ func TestTheTokenIsNotSentInTheClear(t *testing.T) {
 	link := site.pages.URL + "/o/r"
 
 	for _, wrong := range []struct{ variable, value, why string }{
-		{"GITHUB_GRAPHQL_URL", "http://api.farcloser.world/graphql", "the token is sent over https only, or to a loopback address"},
-		{"GITHUB_GRAPHQL_URL", "http://localhost.farcloser.world:1/graphql", "the token is sent over https only, or to a loopback address"},
+		{"GITHUB_GRAPHQL_URL", "http://api.farcloser.world/graphql", "the API is asked over https only, or at a loopback address"},
+		{"GITHUB_GRAPHQL_URL", "http://localhost.farcloser.world:1/graphql", "the API is asked over https only, or at a loopback address"},
 		{"GITHUB_GRAPHQL_URL", "api.farcloser.world/graphql", "no address"},
 		{"GITHUB_GRAPHQL_URL", "ftp://api.farcloser.world/graphql", "no address"},
 		{"GITHUB_GRAPHQL_URL", "https://", "no address"},
@@ -1079,6 +1079,20 @@ func TestTheTokenIsNotSentInTheClear(t *testing.T) {
 
 	if posts := site.posted(); len(posts) != 0 {
 		t.Fatalf("the API was asked: %+v", posts)
+	}
+
+	// An address is wrong whether or not the run has a token.
+	code, _, stderr := start(
+		t,
+		linking(t, quick, link),
+		append(site.env(), "GH_TOKEN=", "GITHUB_GRAPHQL_URL=http://api.farcloser.world/graphql"),
+	).ended(t)
+
+	same(t, stderr, "anchorite: GITHUB_GRAPHQL_URL http://api.farcloser.world/graphql: "+
+		"the API is asked over https only, or at a loopback address\n")
+
+	if code != 2 {
+		t.Fatalf("status %d", code)
 	}
 }
 
