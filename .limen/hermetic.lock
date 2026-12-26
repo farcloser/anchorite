@@ -123,7 +123,7 @@ provides = { arch = "coreutils-0.12.0-aarch64-unknown-linux-musl/coreutils", b2s
 
 [tools.cosign]
 version = "3.1.7"
-decision = "sha256:38eafad48eb906bd6085c89e9fe3f5fbb7808904154deca34ce0ec9010430da3"
+decision = "sha256:a92c8ae7a6f2b92fb8134d701fe70b4e18f5d40b3f96197fad5c6fc2227ecb49"
 evidence = ["sigstore"]
 
 [tools.cosign.platforms."darwin/arm64"]
@@ -214,7 +214,7 @@ provides = { curl = "curl_8.24.0_windows_arm64/curl.exe" }
 
 [tools.git-for-windows]
 version = "2.56.1.windows.2"
-decision = "sha256:5a4a01491345d4655859e59498fc8aad8172f4281137bc0fc4c0dcef4d8de5fb"
+decision = "sha256:185bbde43c4590b2ebf8dfb97795b215468566538e128b5bd1d01c199403d52b"
 evidence = ["release"]
 
 [tools.git-for-windows.platforms."windows/amd64"]
@@ -236,49 +236,49 @@ provides = { arch = "usr/bin/arch.exe", awk = "usr/bin/awk.exe", b2sum = "usr/bi
 outside-links = ["dev/fd", "dev/stderr", "dev/stdin", "dev/stdout", "etc/mtab"]
 
 [tools.goreleaser]
-version = "2.20.6"
-decision = "sha256:f603a2c8bb59e692285e13176d1633d32e580e28965f69deea37bac56f04a1e5"
+version = "2.20.7"
+decision = "sha256:f2ff2035ad8f45cc192b88987f4fe260a1116154ba3219def38bb568fdef7010"
 evidence = ["attestation", "sigstore", "release"]
 provenance = true
 
 [tools.goreleaser.platforms."darwin/arm64"]
-url = "https://github.com/goreleaser/goreleaser/releases/download/v2.20.6/goreleaser_Darwin_arm64.tar.gz"
-digest = "sha256:461c96edf8f158459abb0bdcbdbb1ee68e63fd1fc211081c6a30cd9005bb3fe7"
-size = 27935436
+url = "https://github.com/goreleaser/goreleaser/releases/download/v2.20.7/goreleaser_Darwin_arm64.tar.gz"
+digest = "sha256:30d38311cc19305a727cba6f2ead250202d9e8842b26ff84d73b4a047e0d62fe"
+size = 28120736
 unpack = "tar.gz"
-tree = "sha256:84afd5d410a2a48ff60cfc7aecb2069da579e83422a02999da4ff4e7e05df87a"
+tree = "sha256:71d8fa4f6d7ca4dbafde6aa68b9f4a0cccf880e0c59b5a06e0d647bc3439e794"
 provides = { goreleaser = "goreleaser" }
 
 [tools.goreleaser.platforms."linux/amd64"]
-url = "https://github.com/goreleaser/goreleaser/releases/download/v2.20.6/goreleaser_Linux_x86_64.tar.gz"
-digest = "sha256:73322553fcadde34cb79b8f889d97f08065d9eb33d54aa99a14500fd3c3def02"
-size = 29345410
+url = "https://github.com/goreleaser/goreleaser/releases/download/v2.20.7/goreleaser_Linux_x86_64.tar.gz"
+digest = "sha256:64e922d54505a8ac65e01b8d494833092c28310c49f4601a41a9d5bc7cda8553"
+size = 29440235
 unpack = "tar.gz"
-tree = "sha256:a6610df636c945b306d544e27a60230a854fdd0e6076242a334562057eb24ef7"
+tree = "sha256:aa3a53a8388d1901a1841bb48b22ac8602e8b9a883eda3fda0f0c30fa05268ec"
 provides = { goreleaser = "goreleaser" }
 
 [tools.goreleaser.platforms."linux/arm64"]
-url = "https://github.com/goreleaser/goreleaser/releases/download/v2.20.6/goreleaser_Linux_arm64.tar.gz"
-digest = "sha256:c2186d626995175f51927d895e2a596dd2cf9da3be076349a39a20e7e0562b1b"
-size = 26381190
+url = "https://github.com/goreleaser/goreleaser/releases/download/v2.20.7/goreleaser_Linux_arm64.tar.gz"
+digest = "sha256:afd3adc9721a82a754d79bb0f5e9c985dd763e76b08fa055fcca4e3630585672"
+size = 26528940
 unpack = "tar.gz"
-tree = "sha256:298be6e494b9c7d1d390f43f685207b4ff4769fddcdd56b9e4f80fc971a1984c"
+tree = "sha256:7cd9ad9fb2c7fe2359cfca4b1b1f7f066b525b022d5fa6233262f227ccaa8b59"
 provides = { goreleaser = "goreleaser" }
 
 [tools.goreleaser.platforms."windows/amd64"]
-url = "https://github.com/goreleaser/goreleaser/releases/download/v2.20.6/goreleaser_Windows_x86_64.zip"
-digest = "sha256:1c0a7e20eda1e5c03218fc115b4da21044f1657281b1b459dc36fa2fd5b787b2"
-size = 30132963
+url = "https://github.com/goreleaser/goreleaser/releases/download/v2.20.7/goreleaser_Windows_x86_64.zip"
+digest = "sha256:7c8eec455ecc93437efc4ce64c17d5f59a90f290f6b6c9b98cd91c94954d0c92"
+size = 30238940
 unpack = "zip"
-tree = "sha256:8179b33837b5dd79b753b6d56772f8b93fb1c126a1fcc206f409a13eba0cf825"
+tree = "sha256:549fec8ccb01feebfa0c725b6a1a2ea4b0350a27792fea196bd4a495a2d41195"
 provides = { goreleaser = "goreleaser.exe" }
 
 [tools.goreleaser.platforms."windows/arm64"]
-url = "https://github.com/goreleaser/goreleaser/releases/download/v2.20.6/goreleaser_Windows_arm64.zip"
-digest = "sha256:4545798c0754f4fc313412f9a7d96e696cd3bb3187c5d0ab4d62bf9babe06875"
-size = 26627390
+url = "https://github.com/goreleaser/goreleaser/releases/download/v2.20.7/goreleaser_Windows_arm64.zip"
+digest = "sha256:ea64f5f95f9660d622527622f1e9dbda681513f773c549358d484740ff3003db"
+size = 26773487
 unpack = "zip"
-tree = "sha256:5cba0f516cf34b06147251e4191bdbfa4e6dde12f823a4e61e9b5e0414ed7698"
+tree = "sha256:2dc43cd102c1bc08b2cac4afeab551dfed8860b04c170fbdc83b8a202aea5954"
 provides = { goreleaser = "goreleaser.exe" }
 
 [tools.jq]
@@ -373,7 +373,7 @@ provides = { just = "just.exe" }
 
 [tools.lychee]
 version = "0.24.2"
-decision = "sha256:061ce86095a04d90bd8f79879496091aa85a636066050762812efb417edf90f5"
+decision = "sha256:8d4f738cb0e5173d0be3eb7768109a3c6f5138fadf817b20c00bc220ca7d1f20"
 
 [tools.lychee.platforms."darwin/arm64"]
 url = "https://github.com/lycheeverse/lychee/releases/download/lychee-v0.24.2/lychee-aarch64-apple-darwin.tar.gz"
@@ -481,7 +481,7 @@ provides = { quint = "quint-pc-amd64.exe" }
 
 [tools.shellcheck]
 version = "0.12.0"
-decision = "sha256:3c6da019fbf9220702b851691cc6b17c9c5ebf23a832ba133c15deec7fcc5eb8"
+decision = "sha256:404d9848ed1efe3c670942b0bf8f97c1965e59e28674799919275caec56e2334"
 
 [tools.shellcheck.platforms."darwin/arm64"]
 url = "https://github.com/koalaman/shellcheck/releases/download/v0.12.0/shellcheck-v0.12.0.darwin.aarch64.tar.gz"
