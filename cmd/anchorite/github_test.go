@@ -412,6 +412,43 @@ func TestEveryPlaceARefMayEndIsAsked(t *testing.T) {
 		` l2s1: object(expression: "release/1.3:README.md") { __typename } } }`)
 }
 
+// Each place is written whole: a link with more of them than 64 is a page,
+// and asks the API nothing.
+func TestALinkOfMorePlacesThanAreAskedIsAPage(t *testing.T) {
+	t.Parallel()
+
+	site := hub(t, map[string]string{"o/r": there})
+	site.page = http.StatusOK
+	under := site.pages.URL
+
+	// A tree may be the ref's own, and a blob is a file of it.
+	deep := strings.Repeat("a/", 63) + "a"
+
+	code, reported := program(t, linking(t, quick,
+		under+"/o/r/tree/"+deep,
+		under+"/o/r/blob/"+deep+"/b",
+		under+"/o/r/tree/"+deep+"/b",
+		under+"/o/r/blob/"+deep+"/b/c",
+	), site.env())
+	if code != 0 || len(reported) != 4 {
+		t.Fatalf("status %d, %+v", code, reported)
+	}
+
+	posts := site.posted()
+	if len(posts) != 1 {
+		t.Fatalf("%d requests", len(posts))
+	}
+
+	if places := strings.Count(posts[0].query, "object(expression: "); places != 2*64 {
+		t.Fatalf("%d places asked", places)
+	}
+
+	// The API has none of the first two, which are asked as pages for it.
+	if pages := site.paged(); len(pages) != 4 {
+		t.Fatalf("%d pages asked: %+v", len(pages), pages)
+	}
+}
+
 // Each row of the table a link is answered by: an error of the link's own,
 // or of its repository, before a null; an unanswered link is asked again,
 // alone.

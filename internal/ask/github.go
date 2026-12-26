@@ -27,6 +27,10 @@ const (
 
 	// perRequest is the most links one request to the API carries.
 	perRequest = 100
+	// mostPlaces is the most places a link's ref may end that are asked. A
+	// place is written whole: a link of many segments would ask for the
+	// square of its length.
+	mostPlaces = 64
 	// mostReply is the most of a reply of the API's that is read.
 	mostReply = 8 << 20
 
@@ -186,6 +190,10 @@ func asks(kind string, more []string) (lack string, fields []string) {
 		ends := len(more)
 		if kind == "blob" {
 			ends--
+		}
+
+		if ends > mostPlaces {
+			return "", nil
 		}
 
 		for end := 1; end <= ends; end++ {

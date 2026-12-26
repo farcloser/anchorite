@@ -744,7 +744,8 @@ hold a `/`; a `blob` link has a path, and a `tree` link may have none.
 A `ref` may hold a `/`, and the link does not say where it ends:
 `blob/release/1.2/README.md` is `1.2/README.md` on `release`, or `README.md` on
 `release/1.2`. Every split is asked in the same request, and the link is alive when one of
-them is there.
+them is there. Each split is written whole, so a link of many segments would ask for the
+square of its length: one with more than 64 splits is no shape, and is a page.
 
 One request carries up to a hundred links, of any number of repositories, and a request
 of that size cost one point of the token's allowance (F16): limen's 200 such links are two
