@@ -412,6 +412,43 @@ func TestEveryPlaceARefMayEndIsAsked(t *testing.T) {
 		` l2s1: object(expression: "release/1.3:README.md") { __typename } } }`)
 }
 
+// Each place is written whole: a link with more of them than 64 is a page,
+// and asks the API nothing.
+func TestALinkOfMorePlacesThanAreAskedIsAPage(t *testing.T) {
+	t.Parallel()
+
+	site := hub(t, map[string]string{"o/r": there})
+	site.page = http.StatusOK
+	under := site.pages.URL
+
+	// A tree may be the ref's own, and a blob is a file of it.
+	deep := strings.Repeat("a/", 63) + "a"
+
+	code, reported := program(t, linking(t, quick,
+		under+"/o/r/tree/"+deep,
+		under+"/o/r/blob/"+deep+"/b",
+		under+"/o/r/tree/"+deep+"/b",
+		under+"/o/r/blob/"+deep+"/b/c",
+	), site.env())
+	if code != 0 || len(reported) != 4 {
+		t.Fatalf("status %d, %+v", code, reported)
+	}
+
+	posts := site.posted()
+	if len(posts) != 1 {
+		t.Fatalf("%d requests", len(posts))
+	}
+
+	if places := strings.Count(posts[0].query, "object(expression: "); places != 2*64 {
+		t.Fatalf("%d places asked", places)
+	}
+
+	// The API has none of the first two, which are asked as pages for it.
+	if pages := site.paged(); len(pages) != 4 {
+		t.Fatalf("%d pages asked: %+v", len(pages), pages)
+	}
+}
+
 // Each row of the table a link is answered by: an error of the link's own,
 // or of its repository, before a null; an unanswered link is asked again,
 // alone.
@@ -1053,8 +1090,8 @@ func TestTheTokenIsNotSentInTheClear(t *testing.T) {
 	link := site.pages.URL + "/o/r"
 
 	for _, wrong := range []struct{ variable, value, why string }{
-		{"GITHUB_GRAPHQL_URL", "http://api.farcloser.world/graphql", "the token is sent over https only, or to a loopback address"},
-		{"GITHUB_GRAPHQL_URL", "http://localhost.farcloser.world:1/graphql", "the token is sent over https only, or to a loopback address"},
+		{"GITHUB_GRAPHQL_URL", "http://api.farcloser.world/graphql", "the API is asked over https only, or at a loopback address"},
+		{"GITHUB_GRAPHQL_URL", "http://localhost.farcloser.world:1/graphql", "the API is asked over https only, or at a loopback address"},
 		{"GITHUB_GRAPHQL_URL", "api.farcloser.world/graphql", "no address"},
 		{"GITHUB_GRAPHQL_URL", "ftp://api.farcloser.world/graphql", "no address"},
 		{"GITHUB_GRAPHQL_URL", "https://", "no address"},
@@ -1079,6 +1116,60 @@ func TestTheTokenIsNotSentInTheClear(t *testing.T) {
 
 	if posts := site.posted(); len(posts) != 0 {
 		t.Fatalf("the API was asked: %+v", posts)
+	}
+
+	// An address is wrong whether or not the run has a token.
+	code, _, stderr := start(
+		t,
+		linking(t, quick, link),
+		append(site.env(), "GH_TOKEN=", "GITHUB_GRAPHQL_URL=http://api.farcloser.world/graphql"),
+	).ended(t)
+
+	same(t, stderr, "anchorite: GITHUB_GRAPHQL_URL http://api.farcloser.world/graphql: "+
+		"the API is asked over https only, or at a loopback address\n")
+
+	if code != 2 {
+		t.Fatalf("status %d", code)
+	}
+}
+
+// A token that holds a space or a control character is none: a line feed at
+// its end is how a file's last line is pasted. No request carries it, and a
+// run that sent none would end as one that had asked.
+func TestATokenThatIsNoneIsNotSent(t *testing.T) {
+	t.Parallel()
+
+	site := hub(t, map[string]string{"o/r": there})
+	site.page = http.StatusForbidden
+	link := site.pages.URL + "/o/r"
+
+	for _, wrong := range []string{
+		token + "\n", token + "\r\n", " " + token, token + " " + token, token + "\t", token + "\x7f", token + "\u00a0",
+	} {
+		dir := linking(t, quick, link)
+		base := committed(t, dir)
+
+		code, report, stderr := start(t, dir, append(site.env(), "GH_TOKEN="+wrong), "-base", base).ended(t)
+
+		same(t, stderr, "anchorite: GH_TOKEN holds a space or a control character: it is no token, and is not sent\n")
+		same(t, report, "README.md:1: "+link+": refused: 403 Forbidden\n"+
+			"    let through: "+base+" has this link already\n\n"+
+			"1 link in 1 file, 1 distinct: 0 alive, 0 dead, 1 refused, 0 unanswered, 0 excluded, 0 not asked\n"+
+			"0 held, 1 let through\n")
+
+		if code != 2 {
+			t.Fatalf("%q: status %d", wrong, code)
+		}
+	}
+
+	if posts := site.posted(); len(posts) != 0 {
+		t.Fatalf("the API was asked: %+v", posts)
+	}
+
+	for _, page := range site.paged() {
+		if page.authorization != "" {
+			t.Errorf("%s was sent %q", page.path, page.authorization)
+		}
 	}
 }
 

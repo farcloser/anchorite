@@ -300,7 +300,8 @@ with the `pattern` and the `config` file it came from, `not asked`, with why as 
 `detail`, or `skipped`.
 
 Reports go to standard output. What anchorite has to say about itself goes to standard
-error: a file it could not read, a token it was not given, or that GitHub rejected.
+error: a file it could not read, a token it was not given, that is none, or that GitHub
+rejected.
 
 ### What `list` prints
 
@@ -352,7 +353,7 @@ from:
 |---|---|
 | `0` | The run was complete, and no link is held. |
 | `1` | The run was complete, and at least one link is held. |
-| `2` | The run was not complete: a wrong flag, a configuration that does not parse, a base that is no commit of the repository, a path that names nothing in the tree, a file or a directory that could not be read, a token that GitHub rejected, an address of GitHub's that is none or that the token may not go to, an interrupt. What could be checked is still reported. |
+| `2` | The run was not complete: a wrong flag, a configuration that does not parse, a base that is no commit of the repository, a path that names nothing in the tree, a file or a directory that could not be read, a token that is none or that GitHub rejected, an address of GitHub's that is none or that the token may not go to, an interrupt. What could be checked is still reported. |
 
 ## Facts the design rests on
 
@@ -743,7 +744,8 @@ hold a `/`; a `blob` link has a path, and a `tree` link may have none.
 A `ref` may hold a `/`, and the link does not say where it ends:
 `blob/release/1.2/README.md` is `1.2/README.md` on `release`, or `README.md` on
 `release/1.2`. Every split is asked in the same request, and the link is alive when one of
-them is there.
+them is there. Each split is written whole, so a link of many segments would ask for the
+square of its length: one with more than 64 splits is no shape, and is a page.
 
 One request carries up to a hundred links, of any number of repositories, and a request
 of that size cost one point of the token's allowance (F16): limen's 200 such links are two
@@ -803,7 +805,9 @@ Actions gives a job ([Environment](#environment);
 The token is read from the environment, sent to the API's address and to nothing else,
 and never printed. It is sent over `https` only, or to a loopback address, which no
 network carries: an API address that is neither is an error, and so is a variable that
-holds no `http` or `https` address. anchorite says so on standard error, asks GitHub's
+holds no `http` or `https` address. So is a token that holds a space or a control
+character, a line feed at its end among them: it is no token, no request carries it, and
+it is not sent. anchorite says so on standard error, asks GitHub's
 links as pages, and ends with status `2`. Without a token, every GitHub link is a web
 target, and anchorite says so once, on standard error, in a run that has a link the API
 would have answered for.
@@ -825,7 +829,8 @@ the same when they resolve to the same target, so one written to another part of
 page, or in another file, is the base's. A link of the base that an exclusion takes is
 none of its links: it goes no further there either.
 
-The base is a commit the repository holds, by any name git resolves to one. A name that
+The base is a commit the repository holds, by any name git resolves to one: a short id
+is a commit's where no other commit has it, whatever file or tree shares it. A name that
 resolves to no commit, a commit a shallow clone does not hold among them, is an error, and
 so is `-base` outside a repository: anchorite says so on standard error, checks the tree
 with no base, so that every refused and every unanswered link is held, and ends with
