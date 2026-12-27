@@ -34,6 +34,9 @@ const (
 	inFlight = 16
 	// mostHops is the most redirects a run follows from one address.
 	mostHops = 10
+	// page is what a request for a page accepts, as a browser's does: a host
+	// may answer one that does not ask for HTML as if the page were not there.
+	page = "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"
 )
 
 // Settings is what a run asks the web under.
@@ -454,7 +457,9 @@ func (a *asking) request(ctx context.Context, asked call) (exchange, bool) {
 		Proto: "HTTP/1.1", ProtoMajor: 1, ProtoMinor: 1,
 	}).WithContext(ctx)
 
-	if asked.query != nil {
+	if asked.query == nil {
+		req.Header.Set("Accept", page)
+	} else {
 		req.Method = http.MethodPost
 		req.Body = io.NopCloser(bytes.NewReader(asked.query))
 		req.ContentLength = int64(len(asked.query))

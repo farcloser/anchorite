@@ -355,6 +355,29 @@ func TestA2xxIsAlive(t *testing.T) {
 	}
 }
 
+// A page is asked for as a browser asks for it: a host that has a page for
+// the one who accepts HTML, and none for anyone else, has it for a run.
+func TestAPageIsAskedForAsABrowserAsks(t *testing.T) {
+	t.Parallel()
+
+	const accepted = "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"
+
+	host := serve(t, func(_ int, w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Accept") != accepted {
+			w.WriteHeader(http.StatusNotFound)
+		}
+	})
+	dir := linking(t, quick, host.URL+"/page")
+
+	code, report := asked(t, dir)
+
+	same(t, report, counted(1, 1, 1, 0, 0, 0))
+
+	if code != 0 {
+		t.Fatalf("status %d", code)
+	}
+}
+
 // A 3xx with a Location that is a web target is a hop, to the host it names:
 // the answer is the last hop's, and names the address that gave it.
 func TestARedirectIsAHopToTheHostItNames(t *testing.T) {

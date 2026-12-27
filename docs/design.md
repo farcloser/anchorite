@@ -555,6 +555,30 @@ from:
     `commit/master` is a `200`; `commit/go1.22.0` in `golang/go`, a tag that is no
     object, is a `404` too. The API's `object(expression:)` is a `Commit` for the tag's
     name, and a `Tag` for its id.
+- **F26. On a runner, `check` in one of our repositories takes seconds under the
+  defaults, and one host has a page only for a request that accepts HTML.** Run on
+  2026-12-27 in jobs of anchorite's on `ubuntu-24.04`, granted `contents: read`, one for
+  each of our six organizations
+  ([the run](https://github.com/farcloser/anchorite/actions/runs/52055739199), and
+  [a second](https://github.com/farcloser/anchorite/actions/runs/52055758628) after what
+  the first found): each of the 96 public repositories that are not archived, cloned and
+  checked with the job's token, under the defaults, with its own `.lint-links.toml` and
+  the exclusion of `fsf.org`.
+  - The 96 trees write 3854 links in 544 files, 2917 distinct when each tree counts its
+    own. In the first run 2511 are alive, 24 dead, 3 unanswered and none refused; 32 are
+    excluded and 347 not asked.
+  - 88 of the 96 took a second or less, 5 two or three, and limen's 9, for its 337
+    distinct links. Two took a minute or more: each has links that are unanswered, asked
+    again a minute later. Two of the three are to `localhost`, and the third had no reply
+    within 20 seconds, twice, from a host that answered in the second run.
+  - Of 2347 replies none is a `429`, a `403` or a `503`.
+  - Two of the 24 dead links are alive. crates.io answers a `GET` `404` when its `Accept`
+    does not name `text/html`, with none as with `*/*`, and `200` when it does (asked
+    from a laptop the same day, of two crates its API has). In the second run, which
+    asks as [the request](#ask-the-answer-for-a-target) now says, the two are alive, and
+    no other dead link has another answer.
+  - The other 22 are dead: 13 to GitHub, by the API and then by the page; 4 that answer
+    `404`; 2 that redirect more than ten times; and 3 to files their tree does not have.
 
 ## The design
 
@@ -700,7 +724,9 @@ environment's proxy, as xhttp's does: what a proxy answers in a host's place is 
 the host's.
 
 The request says who asks: `User-Agent: anchorite/<version>
-(+https://github.com/farcloser/anchorite)`.
+(+https://github.com/farcloser/anchorite)`. And it asks for a page as a browser does:
+`Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8`. A host may
+answer a request that does not ask for HTML as if the page were not there (F26).
 
 With `-offline`, every web target is skipped: it gets no request, has no answer, and is
 counted as skipped.
@@ -1086,9 +1112,10 @@ rejected, and why.
 ## Open points
 
 1. **The defaults**: two requests at once for a host, sixteen in all, a hundred links in
-   a request to GitHub, a patience of five minutes. They are reasoned, not measured;
-   `again` at a minute is today's lane. The comparisons under [Testing](#testing) set
-   them.
+   a request to GitHub, a patience of five minutes; `again` at a minute is today's lane.
+   On a runner, in our public repositories, no host turned a request away under them and
+   no run came near the patience (F25, F26). Those runs had the job's token and two links
+   unanswered: what the defaults do in a run that many hosts turn away is not measured.
 2. **The job's token in a private repository.** F25 is of public repositories. The
    lane's job is granted `contents: read` alone
    ([limen-security.yaml](https://github.com/farcloser/limen/blob/0f689ccca5db49c581621e2592f7216280660751/.github/workflows/limen-security.yaml#L28-L29));
