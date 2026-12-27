@@ -45,8 +45,13 @@ import (
 
 const (
 	token = "a-token-of-the-test"
-	// there is a thing GitHub has.
+	// there is a thing GitHub has, and is the start of one that has a type:
+	// `there Commit`.
 	there = "there"
+	// commit, tag and ref are things of the types the API is asked for.
+	commit = there + " Commit"
+	tag    = there + " Tag"
+	ref    = there + " Ref"
 
 	notFound  = "NOT_FOUND"
 	forbidden = "FORBIDDEN"
@@ -65,8 +70,8 @@ type paged struct {
 
 // github is a local GitHub. Its API has the repositories and the things
 // `has` names: a repository as `owner/name`, and a thing of one as
-// `owner/name ` and the field that asks for it. Each is `there`, or the type
-// of the error it comes back with; a repository `has` does not name comes
+// `owner/name ` and the field that asks for it. Each is `there`, with its
+// type after it when it has one, or the type of the error it comes back with; a repository `has` does not name comes
 // back with NOT_FOUND, and a thing it does not name with a null and no
 // error, as GitHub sends them.
 type github struct {
@@ -136,9 +141,9 @@ func (g *github) paged() []paged {
 const quotedText = `"(?:[^"\\]|\\.)*"`
 
 var (
-	asksField = regexp.MustCompile(`(l\d+s\d+): (\w+\(\w+: (?:` + quotedText + `|\d+)\)) \{ __typename \}`)
+	asksField = regexp.MustCompile(`(l\d+[sb]\d+): (\w+\(\w+: (?:` + quotedText + `|\d+)\)) \{ __typename \}`)
 	asksOne   = regexp.MustCompile(`(r\d+): repository\(owner: (` + quotedText + `), name: (` + quotedText +
-		`)\) \{ __typename((?: l\d+s\d+: \w+\(\w+: (?:` + quotedText + `|\d+)\) \{ __typename \})*) \}`)
+		`)\) \{ __typename((?: l\d+[sb]\d+: \w+\(\w+: (?:` + quotedText + `|\d+)\) \{ __typename \})*) \}`)
 )
 
 // asked is the API: it reads the document as anchorite writes one, and
@@ -207,10 +212,12 @@ func (g *github) asked(w http.ResponseWriter, r *http.Request) {
 		things := map[string]any{"__typename": "Repository"}
 
 		for _, field := range asksField.FindAllStringSubmatch(one[4], -1) {
-			switch state := g.has[key+" "+field[2]]; state {
-			case there:
+			switch state := g.has[key+" "+field[2]]; {
+			case state == there:
 				things[field[1]] = map[string]string{"__typename": "Thing"}
-			case "":
+			case strings.HasPrefix(state, there+" "):
+				things[field[1]] = map[string]string{"__typename": strings.TrimPrefix(state, there+" ")}
+			case state == "":
 				things[field[1]] = nil
 			default:
 				things[field[1]] = nil
@@ -247,8 +254,10 @@ func TestALinkOfAShapeIsAskedOfTheAPI(t *testing.T) {
 	t.Parallel()
 
 	site := hub(t, map[string]string{
-		"o/r": there,
-		`o/r object(expression: "0f689cc^{commit}")`:       there,
+		"o/r":                               there,
+		`o/r object(expression: "0f689cc")`: commit,
+		`o/r object(expression: "trunk")`:   commit,
+		`o/r object(expression: "0f689cc:README.md")`:      there,
 		`o/r object(expression: "main:README.md")`:         there,
 		`o/r object(expression: "main:docs")`:              there,
 		`o/r object(expression: "main:")`:                  there,
@@ -264,6 +273,8 @@ func TestALinkOfAShapeIsAskedOfTheAPI(t *testing.T) {
 	links := []string{
 		under + "/o/r",
 		under + "/o/r/commit/0f689cc",
+		under + "/o/r/commit/trunk",
+		under + "/o/r/blob/0f689cc/README.md",
 		under + "/o/r/blob/main/README.md",
 		under + "/o/r/tree/main/docs",
 		under + "/o/r/tree/main",
@@ -315,7 +326,8 @@ func TestTheDocumentAsksARepositoryOnce(t *testing.T) {
 	same(t, site.posted()[0].query, `query {`+
 		` r0: repository(owner: "o", name: "r") { __typename`+
 		` l0s0: issueOrPullRequest(number: 7) { __typename }`+
-		` l2s0: object(expression: "abc^{commit}") { __typename } }`+
+		` l2s0: object(expression: "abc") { __typename }`+
+		` l2b0: ref(qualifiedName: "refs/tags/abc") { __typename } }`+
 		` r1: repository(owner: "p", name: "q") { __typename } }`)
 }
 
@@ -516,6 +528,111 @@ func TestALinkIsAnsweredByTheFirstRowItFits(t *testing.T) {
 		` r0: repository(owner: "o", name: "r") { __typename l0s0: issueOrPullRequest(number: 3) { __typename } }`+
 		` r1: repository(owner: "odd", name: "r") { __typename`+
 		` l1s0: ref(qualifiedName: "refs/tags/v1") { __typename } } }`)
+}
+
+// The API reads a tag as the commit it is of, and GitHub's pages do not: a
+// commit's page is of a commit's id or of a branch's name, and no page is of
+// the id of a tag. Such a link is asked as a page, whose answer is the link's.
+func TestATagTheAPIReadsAsItsCommitIsAskedAsAPage(t *testing.T) {
+	t.Parallel()
+
+	site := hub(t, map[string]string{
+		"o/r": there,
+		// The id of a tag, whole and cut short: the API has the file under
+		// it, and the commit it is of.
+		`o/r object(expression: "b12c2a6a0834a5b8c12b1c0eb36704f698de5bac:a.md")`: there,
+		`o/r object(expression: "b12c2a6a0834a5b8c12b1c0eb36704f698de5bac:")`:     there,
+		`o/r object(expression: "b12c2a6a0834a5b8c12b1c0eb36704f698de5bac")`:      tag,
+		`o/r object(expression: "b12c2a6:a.md")`:                                  there,
+		`o/r object(expression: "b12c2a6")`:                                       tag,
+		// An id is one in capitals too.
+		`o/r object(expression: "B12C2A6:a.md")`: there,
+		`o/r object(expression: "B12C2A6")`:      tag,
+		// The name of a tag, which the API reads as its commit.
+		`o/r object(expression: "v1.0.0")`:           commit,
+		`o/r ref(qualifiedName: "refs/tags/v1.0.0")`: ref,
+		`o/r object(expression: "v1.0.0:a.md")`:      there,
+		// A tree is no commit.
+		`o/r object(expression: "4b825dc")`: there + " Tree",
+		// A name that is a branch's, and could be an id.
+		`o/r object(expression: "cafe:a.md")`: there,
+		`o/r object(expression: "cafe")`:      commit,
+	})
+
+	under := site.pages.URL
+	pages := []string{
+		under + "/o/r/blob/b12c2a6a0834a5b8c12b1c0eb36704f698de5bac/a.md",
+		under + "/o/r/tree/b12c2a6a0834a5b8c12b1c0eb36704f698de5bac",
+		under + "/o/r/blob/b12c2a6/a.md",
+		under + "/o/r/blob/B12C2A6/a.md",
+		under + "/o/r/commit/b12c2a6",
+		under + "/o/r/commit/v1.0.0",
+		under + "/o/r/commit/4b825dc",
+	}
+	answered := []string{
+		under + "/o/r/blob/v1.0.0/a.md",
+		under + "/o/r/blob/cafe/a.md",
+		under + "/o/r/commit/cafe",
+	}
+
+	code, reported := program(t, linking(t, quick, append(slices.Clone(pages), answered...)...), site.env())
+	if code != 1 || len(reported) != len(pages)+len(answered) {
+		t.Fatalf("status %d, %d links: %+v", code, len(reported), reported)
+	}
+
+	for _, link := range pages {
+		got := reported[link]
+		if got.Answer != "dead" || !strings.HasPrefix(got.Detail, "404 Not Found (GitHub's API: no such ") ||
+			len(got.Asked) != 2 || got.Asked[1].URL != link {
+			t.Errorf("%s: %+v", link, got)
+		}
+	}
+
+	for _, link := range answered {
+		if got := reported[link]; got.Answer != "alive" || len(got.Asked) != 1 {
+			t.Errorf("%s: %+v", link, got)
+		}
+	}
+
+	if asked := site.paged(); len(asked) != len(pages) {
+		t.Errorf("pages asked: %+v", asked)
+	}
+}
+
+// When the API cannot say whether a tag is where a commit goes, it has not
+// said that the link is alive: the error is the link's own, and a link the
+// reply has no object for is still dead, the reply being whole.
+func TestAnErrorWhereATagIsAskedForIsTheLinks(t *testing.T) {
+	t.Parallel()
+
+	site := hub(t, map[string]string{
+		"o/r":                           there,
+		`o/r object(expression: "abc")`: commit,
+		`o/r ref(qualifiedName: "refs/tags/abc")`: "SERVICE_UNAVAILABLE",
+		`o/r object(expression: "cafe:a.md")`:     there,
+		`o/r object(expression: "cafe")`:          forbidden,
+	})
+	under := site.pages.URL
+
+	code, report := askedWith(t, linking(t, quick,
+		under+"/o/r/commit/abc",
+		under+"/o/r/blob/cafe/a.md",
+		under+"/o/r/issues/9",
+	), site.env())
+
+	said := "GitHub's API: "
+	twice := func(what string) string { return what + " at HH:MM:SS, " + what + " at HH:MM:SS\n" }
+
+	same(t, report, ""+
+		"README.md:1: "+under+"/o/r/commit/abc: unanswered: "+
+		twice(said+`SERVICE_UNAVAILABLE o/r ref(qualifiedName: "refs/tags/abc")`)+
+		"README.md:3: "+under+"/o/r/blob/cafe/a.md: refused: "+said+"FORBIDDEN o/r object(expression: \"cafe\")\n"+
+		"README.md:5: "+under+"/o/r/issues/9: dead: 404 Not Found ("+said+"no such issue or pull request)\n\n"+
+		counted(3, 3, 0, 1, 1, 1))
+
+	if code != 1 || len(site.paged()) != 1 {
+		t.Fatalf("status %d, pages asked: %+v", code, site.paged())
+	}
 }
 
 // The page is what a reader gets: a link the API calls dead is asked as a
