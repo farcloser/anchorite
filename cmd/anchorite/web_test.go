@@ -30,6 +30,7 @@
 package main_test
 
 import (
+	"bufio"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -40,6 +41,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"io"
 	"math/big"
 	"net"
 	"net/http"
@@ -766,6 +768,78 @@ func TestHTTPSIsAskedAsABrowserWould(t *testing.T) {
 
 	code, links := program(t, dir, []string{"SSL_CERT_FILE=" + trusted})
 	if code != 0 || links[current.URL+"/"].Answer != "alive" || links[older.URL+"/"].Answer != "alive" {
+		t.Fatalf("status %d, links %+v", code, links)
+	}
+}
+
+// framed writes one frame of HTTP/2.
+func framed(to io.Writer, kind, flags byte, stream []byte, payload ...byte) {
+	size := len(payload)
+	_, _ = to.Write(
+		append(append([]byte{byte(size >> 16), byte(size >> 8), byte(size), kind, flags}, stream...), payload...),
+	)
+}
+
+// Standard error is for what anchorite has to say about itself. A host that
+// sends a frame of a type HTTP/2 does not have is told of by Go's transport,
+// through the standard logger: the run says nothing of it, and the link has
+// its answer.
+func TestAFrameOfNoTypeIsNotSaid(t *testing.T) {
+	t.Parallel()
+
+	const (
+		headers, settings, noType   = 0x1, 0x4, 0xfa
+		ack, endStream, endHeaders  = 0x1, 0x1, 0x4
+		preface, head, toStream, ok = 24, 9, 5, 0x88
+	)
+
+	host := httptest.NewUnstartedServer(nil)
+	host.TLS = &tls.Config{NextProtos: []string{"h2"}}
+	// The connection is spoken here, frame by frame: a 200 with no body to
+	// each request, after a frame of no type on its stream.
+	host.Config.TLSNextProto = map[string]func(*http.Server, *tls.Conn, http.Handler){
+		"h2": func(_ *http.Server, conn *tls.Conn, _ http.Handler) {
+			from := bufio.NewReader(conn)
+			if _, err := from.Discard(preface); err != nil {
+				return
+			}
+
+			framed(conn, settings, 0, make([]byte, head-toStream))
+
+			for {
+				got := make([]byte, head)
+				if _, err := io.ReadFull(from, got); err != nil {
+					return
+				}
+
+				if _, err := from.Discard(int(got[0])<<16 | int(got[1])<<8 | int(got[2])); err != nil {
+					return
+				}
+
+				switch {
+				case got[3] == settings && got[4]&ack == 0:
+					framed(conn, settings, ack, got[toStream:])
+				case got[3] == headers:
+					framed(conn, noType, 0, got[toStream:], '?')
+					framed(conn, headers, endStream|endHeaders, got[toStream:], ok)
+				}
+			}
+		},
+	}
+	host.StartTLS()
+	t.Cleanup(host.Close)
+
+	dir := linking(t, quick, host.URL+"/")
+	trusted := filepath.Join(dir, "trusted.pem")
+	encoded := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: host.Certificate().Raw})
+
+	if err := os.WriteFile(trusted, encoded, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// program fails on a word on standard error.
+	code, links := program(t, dir, []string{"SSL_CERT_FILE=" + trusted})
+	if code != 0 || links[host.URL+"/"].Answer != "alive" {
 		t.Fatalf("status %d, links %+v", code, links)
 	}
 }

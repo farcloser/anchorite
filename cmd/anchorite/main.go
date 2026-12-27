@@ -7,6 +7,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"os/signal"
 	"time"
@@ -53,6 +54,10 @@ func (f *files) Set(name string) error {
 }
 
 func main() {
+	// Go's HTTP transports say through package log what a host does that
+	// they did not expect, and package log writes to slog's default.
+	slog.SetDefault(slog.New(slog.DiscardHandler))
+
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	status := command(ctx, os.Args[1:], os.Stdout, os.Stderr)
 
