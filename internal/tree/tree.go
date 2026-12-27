@@ -3,10 +3,12 @@
 package tree
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -19,6 +21,12 @@ import (
 
 // ErrGit is git failing on a directory that is a repository's.
 var ErrGit = errors.New("git failed")
+
+// ErrNoCommit is a name that is no commit of the repository.
+var ErrNoCommit = errors.New("no such commit")
+
+// ErrNoRepository is a directory that is in no repository, asked for a commit.
+var ErrNoRepository = errors.New("in no repository")
 
 // ErrOutside is a path that is not in the tree.
 var ErrOutside = errors.New("outside the tree")
@@ -46,6 +54,12 @@ type Tree struct {
 	// order.
 	held   map[string]bool
 	folded map[string]string
+	// commit is the short id of the commit the tree is of, objects the
+	// object of each of its files that has content of its own, and contents
+	// the files Fetch read. A checkout has none of the three.
+	commit   string
+	objects  map[string]string
+	contents map[string][]byte
 }
 
 // Found is what a tree has under a name.
@@ -133,6 +147,141 @@ func Open(ctx context.Context, dir string) (*Tree, error) {
 	}), nil
 }
 
+// At returns the tree of a commit of the repository dir is in: the files of
+// that commit, read from git by Fetch. Nothing is checked out.
+func At(ctx context.Context, dir, commit string) (*Tree, error) {
+	dir, err := physical(dir)
+	if err != nil {
+		return nil, fmt.Errorf("naming the directory: %w", err)
+	}
+
+	if !inRepository(dir) {
+		return nil, fmt.Errorf("%s: %w", dir, ErrNoRepository)
+	}
+
+	// A name that starts with a dash is still a name, and one that names a
+	// tree or a file is no commit.
+	named, err := git(ctx, dir, "rev-parse", "--verify", "--quiet", "--end-of-options", commit+"^{commit}")
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", commit, ErrNoCommit)
+	}
+
+	whole := strings.TrimSpace(string(named))
+
+	about, err := git(ctx, dir, "rev-parse", "--show-toplevel", "--short", whole)
+	if err != nil {
+		return nil, err
+	}
+
+	root, short, _ := strings.Cut(strings.TrimSuffix(string(about), "\n"), "\n")
+
+	listed, err := git(ctx, root, "ls-tree", "-r", "-z", whole)
+	if err != nil {
+		return nil, err
+	}
+
+	// A commit is read whole, whatever directory of it the run started in:
+	// its tree is opened at its root.
+	files := &Tree{
+		dir: filepath.FromSlash(root), root: filepath.FromSlash(root), commit: short,
+		objects: map[string]string{}, contents: map[string][]byte{},
+	}
+
+	for entry := range strings.SplitSeq(string(listed), "\x00") {
+		// An entry is a mode, a type and an object, then a tab and the name.
+		about, name, entire := strings.Cut(entry, "\t")
+		if !entire {
+			continue
+		}
+
+		files.names = append(files.names, name)
+
+		// A symbolic link's content is the path it points at, and a
+		// submodule's is not in this repository.
+		if fields := strings.Fields(about); len(fields) == entryFields && strings.HasPrefix(fields[0], regular) {
+			files.objects[name] = fields[2]
+		}
+	}
+
+	slices.Sort(files.names)
+
+	return planted(files), nil
+}
+
+const (
+	// entryFields is the fields `git ls-tree` writes before a name, and
+	// regular what the mode of a file with content of its own starts with.
+	entryFields = 3
+	regular     = "100"
+)
+
+// Commit returns the short id of the commit the tree is of, and nothing for
+// a checkout.
+func (t *Tree) Commit() string {
+	return t.commit
+}
+
+// Fetch reads the named files of a commit from git, at once, for Read to
+// give. A checkout's files are read from disk as Read is asked for them, and
+// Fetch does nothing.
+func (t *Tree) Fetch(ctx context.Context, names []string) error {
+	var wanted []string
+
+	for _, name := range names {
+		if _, has := t.objects[name]; has {
+			wanted = append(wanted, name)
+		}
+	}
+
+	if len(wanted) == 0 {
+		return nil
+	}
+
+	var asked, said bytes.Buffer
+
+	for _, name := range wanted {
+		asked.WriteString(t.objects[name] + "\n")
+	}
+
+	// #nosec G204 -- the arguments are this package's own.
+	command := exec.CommandContext(ctx, "git", "-C", t.root, "cat-file", "--batch")
+	command.Stdin = &asked
+	command.Stderr = &said
+
+	out, err := command.Output()
+	if err != nil {
+		return fmt.Errorf("git cat-file: %w: %s: %w", err, strings.TrimSpace(said.String()), ErrGit)
+	}
+
+	// For each object, a line with its name, its type and its size, then
+	// its content and a line feed.
+	answers := bufio.NewReader(bytes.NewReader(out))
+
+	for _, name := range wanted {
+		var (
+			object, kind string
+			size         int
+		)
+
+		if _, err := fmt.Fscanf(answers, "%s %s %d\n", &object, &kind, &size); err != nil {
+			return fmt.Errorf("git cat-file: %s: %w: %w", name, err, ErrGit)
+		}
+
+		content := make([]byte, size)
+		if _, err := io.ReadFull(answers, content); err != nil {
+			return fmt.Errorf("git cat-file: %s: %w: %w", name, err, ErrGit)
+		}
+
+		if _, err := answers.Discard(1); err != nil {
+			return fmt.Errorf("git cat-file: %s: %w: %w", name, err, ErrGit)
+		}
+
+		t.contents[name] = content
+	}
+
+	return nil
+}
+
 // planted returns the tree with its names indexed.
 func planted(files *Tree) *Tree {
 	files.held = map[string]bool{".": true}
@@ -213,8 +362,17 @@ func (t *Tree) Name(given string) (string, error) {
 }
 
 // Read returns the content of a named file, or ErrNoContent for a name that
-// has none of its own.
+// has none of its own. Of a commit it gives what Fetch read.
 func (t *Tree) Read(name string) ([]byte, error) {
+	if t.commit != "" {
+		content, fetched := t.contents[name]
+		if !fetched {
+			return nil, fmt.Errorf("%s: %w", name, ErrNoContent)
+		}
+
+		return content, nil
+	}
+
 	onDisk := filepath.Join(t.root, filepath.FromSlash(name))
 
 	info, err := os.Lstat(onDisk)

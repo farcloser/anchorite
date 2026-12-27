@@ -786,7 +786,15 @@ so once, on standard error.
 
 Whether the base has a link is decided by reading the base commit with the same `tree`,
 `extract` and `resolve` stages, under the run's own configuration, with nothing asked. A
-link the base has and the change writes a second time is not an addition.
+link the base has and the change writes a second time is not an addition: two links are
+the same when they resolve to the same target, so one written to another part of the
+page, or in another file, is the base's.
+
+The base is a commit the repository holds, by any name git resolves to one. A name that
+resolves to no commit, a commit a shallow clone does not hold among them, is an error, and
+so is `-base` outside a repository: anchorite says so on standard error, checks the tree
+with no base, so that every refused and every unanswered link is held, and ends with
+status `2`.
 
 ### report: what is printed
 

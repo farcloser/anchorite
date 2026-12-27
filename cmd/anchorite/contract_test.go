@@ -925,7 +925,7 @@ func TestAWrongCommandOrFlagEndsTheRun(t *testing.T) {
 		{"check", "-patience"},
 		{"check", "-patience", "soon"},
 		{"check", "-patience", "-1s"},
-		{"check", "-base", "HEAD"},
+		{"check", "-base"},
 		{"-format", "json", "list"},
 		{"list", "-format", "yaml"},
 		{"list", "-format"},
