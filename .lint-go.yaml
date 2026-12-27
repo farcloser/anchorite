@@ -73,7 +73,7 @@ golangci:
         rules:
           main:
             allow:
-              - github.com/yuin/goldmark
+              - github.com/yuin/goldmark/v2
               - go.farcloser.world/toml
               - go.farcloser.world/xhttp
               - golang.org/x/net/html
