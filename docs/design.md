@@ -1114,15 +1114,19 @@ rejected, and why.
 1. **The defaults**: two requests at once for a host, sixteen in all, a hundred links in
    a request to GitHub, a patience of five minutes; `again` at a minute is today's lane.
    On a runner, in our public repositories, no host turned a request away under them and
-   no run came near the patience (F25, F26). Those runs had the job's token and two links
-   unanswered: what the defaults do in a run that many hosts turn away is not measured.
+   no run came near the patience (F25, F26). Those runs had the job's token and three
+   links unanswered at most: what the defaults do in a run that many hosts turn away is
+   not measured.
 2. **The job's token in a private repository.** F25 is of public repositories. The
    lane's job is granted `contents: read` alone
    ([limen-security.yaml](https://github.com/farcloser/limen/blob/0f689ccca5db49c581621e2592f7216280660751/.github/workflows/limen-security.yaml#L28-L29));
    whether a private repository's own issues and pull requests then answer `FORBIDDEN`,
-   and are held as refused, is not known. And a private repository's links of no shape
-   in the table are pages, which answer a runner `404`: dead, where lychee's token passes
-   them today (F3). How many our private repositories hold is not counted.
+   and are held as refused, is not known: it takes a run in a private repository, and
+   none was made. And a private repository's links of no shape in the table are pages,
+   which answer a runner `404`: dead, where lychee's token passes them today (F3).
+   Counted on 2026-12-27 with `anchorite list`, in the two private repositories that are
+   on limen, as they were checked out: no link of theirs to a private repository is of
+   no shape, and one of the two links four of its own issues.
 3. **A machine with no network.** Whether macOS's resolver, which Go asks there, says
    "no such name" when there is no network is not established; the rule under
    the answers table is there for it, and is to be tried on a laptop with its network off.
