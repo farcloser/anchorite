@@ -571,10 +571,8 @@ func TestA401AndA403AreRefused(t *testing.T) {
 func TestA408AndA5xxAreUnansweredAndAskedAgain(t *testing.T) {
 	t.Parallel()
 
-	const again = 300 * time.Millisecond
-
 	host := serve(t, byPath)
-	dir := linking(t, "again = \"300ms\"\n", host.URL+"/408", host.URL+"/500", host.URL+"/503", host.URL+"/599")
+	dir := linking(t, quick, host.URL+"/408", host.URL+"/500", host.URL+"/503", host.URL+"/599")
 
 	code, report := asked(t, dir)
 
@@ -588,12 +586,34 @@ func TestA408AndA5xxAreUnansweredAndAskedAgain(t *testing.T) {
 		t.Fatalf("status %d", code)
 	}
 
-	// The host sees the first request later than it left, by the time a
-	// connection takes, and the second on the connection there is by then.
 	for _, path := range []string{"/408", "/500", "/503", "/599"} {
-		if times := host.to(path); len(times) != 2 || times[1].Sub(times[0]) < again-50*time.Millisecond {
+		if times := host.to(path); len(times) != 2 {
 			t.Fatalf("%s was asked at %v", path, times)
 		}
+	}
+}
+
+// The second request is made no sooner than `again` after the first.
+func TestTheSecondRequestWaitsForAgain(t *testing.T) {
+	t.Parallel()
+
+	const again = 2 * time.Second
+
+	host := serve(t, byPath)
+	link := host.URL + "/503"
+
+	code, links := program(t, linking(t, "again = \""+again.String()+"\"\n", link), nil)
+
+	got, times := links[link], host.to("/503")
+	if code != 1 || len(got.Asked) != 2 || len(times) != 2 {
+		t.Fatalf("status %d, reported %+v, asked at %v", code, got, times)
+	}
+
+	// The host sees a request later than it left, by a time that nothing
+	// bounds: only the run says when the first left. It says so to the
+	// second, which is why `again` is two.
+	if left := got.Asked[0].At; times[1].Before(left.Add(again)) {
+		t.Fatalf("the first request left at %s, and the second came at %s", left, times[1])
 	}
 }
 
@@ -679,30 +699,43 @@ func TestNoReplyIsUnanswered(t *testing.T) {
 	untrusted := httptest.NewTLSServer(http.NotFoundHandler())
 	t.Cleanup(untrusted.Close)
 
-	dir := linking(t, "again = \"20ms\"\ntimeout = \"400ms\"\n", closed, cut.URL+"/", quiet.URL+"/", untrusted.URL+"/")
+	unanswered := func(links map[string]reported, reasons map[string]string) {
+		t.Helper()
 
-	code, links := program(t, dir, nil)
-	if code != 1 || len(links) != 4 {
-		t.Fatalf("status %d, links %+v", code, links)
-	}
+		for address, why := range reasons {
+			got := links[address]
+			if got.Answer != "unanswered" || got.Outcome != "held" || len(got.Asked) != 2 {
+				t.Fatalf("%s: %+v", address, got)
+			}
 
-	for address, why := range map[string]string{
-		closed:              "no connection: ",
-		cut.URL + "/":       "no reply: ",
-		quiet.URL + "/":     "no reply within 400ms",
-		untrusted.URL + "/": "the TLS handshake did not complete: ",
-	} {
-		got := links[address]
-		if got.Answer != "unanswered" || got.Outcome != "held" || len(got.Asked) != 2 {
-			t.Fatalf("%s: %+v", address, got)
-		}
-
-		for _, one := range got.Asked {
-			if one.Status != 0 || !strings.HasPrefix(one.Detail, why) || one.URL != address {
-				t.Errorf("%s: %+v", address, one)
+			for _, one := range got.Asked {
+				if one.Status != 0 || !strings.HasPrefix(one.Detail, why) || one.URL != address {
+					t.Errorf("%s: %+v", address, one)
+				}
 			}
 		}
 	}
+
+	// Only the host that says nothing is to run into `timeout`. The others
+	// are asked in a run of their own, with one that a slow machine does not
+	// reach: a handshake has taken more than 400ms.
+	code, links := program(t, linking(t, quick, closed, cut.URL+"/", untrusted.URL+"/"), nil)
+	if code != 1 || len(links) != 3 {
+		t.Fatalf("status %d, links %+v", code, links)
+	}
+
+	unanswered(links, map[string]string{
+		closed:              "no connection: ",
+		cut.URL + "/":       "no reply: ",
+		untrusted.URL + "/": "the TLS handshake did not complete: ",
+	})
+
+	code, links = program(t, linking(t, "again = \"20ms\"\ntimeout = \"400ms\"\n", quiet.URL+"/"), nil)
+	if code != 1 || len(links) != 1 {
+		t.Fatalf("status %d, links %+v", code, links)
+	}
+
+	unanswered(links, map[string]string{quiet.URL + "/": "no reply within 400ms"})
 
 	late := links[quiet.URL+"/"]
 	same(t, late.Detail, "no reply within 400ms at "+late.Asked[0].At.Format(time.TimeOnly)+

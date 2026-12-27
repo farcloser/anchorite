@@ -795,7 +795,7 @@ func TestTheAPIIsPausedAsAnyHostIs(t *testing.T) {
 		// most when there is one.
 		least, most time.Duration
 		detail      string
-		// again is the run's, when it is not 600ms.
+		// again is the run's, when it is not two seconds.
 		again time.Duration
 	}{
 		"the allowance is spent": {
@@ -834,29 +834,29 @@ func TestTheAPIIsPausedAsAnyHostIs(t *testing.T) {
 			detail: "403 from GitHub's API: secondary rate limit",
 		},
 		"a 200 with no data": {
-			code: http.StatusOK, body: noData, least: 600 * time.Millisecond,
+			code: http.StatusOK, body: noData, least: 2 * time.Second,
 			detail: "200 from GitHub's API: slow down",
 		},
 		"a 200 that is not the API's": {
-			code: http.StatusOK, body: "<html>", least: 600 * time.Millisecond, detail: "200 from GitHub's API",
+			code: http.StatusOK, body: "<html>", least: 2 * time.Second, detail: "200 from GitHub's API",
 		},
 		"a 403": {
-			code: http.StatusForbidden, body: `{"message": "no"}`, least: 600 * time.Millisecond,
+			code: http.StatusForbidden, body: `{"message": "no"}`, least: 2 * time.Second,
 			detail: "403 from GitHub's API: no",
 		},
 		"a 429": {
-			code: http.StatusTooManyRequests, least: 600 * time.Millisecond, detail: "429 from GitHub's API",
+			code: http.StatusTooManyRequests, least: 2 * time.Second, detail: "429 from GitHub's API",
 		},
 		"a 502": {
-			code: http.StatusBadGateway, body: `{"message": "Bad Gateway"}`, most: 400 * time.Millisecond,
+			code: http.StatusBadGateway, body: `{"message": "Bad Gateway"}`, most: time.Second,
 			detail: "502 from GitHub's API: Bad Gateway",
 		},
 		"a 404": {
-			code: http.StatusNotFound, body: `{"message": "Not Found"}`, most: 400 * time.Millisecond,
+			code: http.StatusNotFound, body: `{"message": "Not Found"}`, most: time.Second,
 			detail: "404 from GitHub's API: Not Found",
 		},
 		"a redirect": {
-			code: http.StatusFound, most: 400 * time.Millisecond, detail: "302 from GitHub's API",
+			code: http.StatusFound, most: time.Second, detail: "302 from GitHub's API",
 			header: func() map[string]string { return map[string]string{"Location": "/elsewhere"} },
 		},
 	} {
@@ -875,7 +875,7 @@ func TestTheAPIIsPausedAsAnyHostIs(t *testing.T) {
 				links = append(links, site.pages.URL+"/o/r/issues/"+strconv.Itoa(number))
 			}
 
-			again := 600 * time.Millisecond
+			again := 2 * time.Second
 			if limit.again != 0 {
 				again = limit.again
 			}
@@ -898,11 +898,7 @@ func TestTheAPIIsPausedAsAnyHostIs(t *testing.T) {
 				t.Fatalf("the second request came %s after the first", between)
 			}
 
-			// The links of the first request are asked again `again` after it,
-			// and no sooner.
-			if after := posts[2].at.Sub(posts[0].at); after < again-50*time.Millisecond {
-				t.Fatalf("the third request came %s after the first", after)
-			}
+			var left time.Time
 
 			twice := 0
 
@@ -917,11 +913,21 @@ func TestTheAPIIsPausedAsAnyHostIs(t *testing.T) {
 					if link.Asked[0].Status != limit.code {
 						t.Fatalf("%+v", link)
 					}
+
+					left = link.Asked[0].At
 				}
 			}
 
 			if twice != 100 && twice != 1 {
 				t.Fatalf("%d links were asked twice", twice)
+			}
+
+			// The links of the first request are asked again `again` after
+			// it left, and no sooner. The API sees a request later than it
+			// left, by a time that nothing bounds: only the run says when the
+			// first left, to the second, which is why `again` is two.
+			if posts[2].at.Before(left.Add(again)) {
+				t.Fatalf("the first request left at %s, and the third came at %s", left, posts[2].at)
 			}
 		})
 	}
