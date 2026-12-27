@@ -6,6 +6,7 @@
 package main_test
 
 import (
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -69,7 +70,7 @@ func TestAGitThatGoesSilentIsStopped(t *testing.T) {
 	base := committed(t, dir)
 
 	silent := "case \" $* \" in\n" +
-		"*\" cat-file \"*) read -r object; echo \"$object missing\"; exec sleep 120 ;;\n" +
+		"*\" cat-file --batch \"*) read -r object; echo \"$object missing\"; exec sleep 120 ;;\n" +
 		"esac\nexec \"$GIT\" \"$@\"\n"
 
 	code, report, stderr := endedInTime(t, start(t, dir, before(t, silent), "-base", base))
@@ -91,7 +92,7 @@ func TestWhatAGitThatEndsSaysIsTheReason(t *testing.T) {
 	base := committed(t, dir)
 
 	ending := "case \" $* \" in\n" +
-		"*\" cat-file \"*) echo 'fatal: out of memory' >&2; exit 128 ;;\n" +
+		"*\" cat-file --batch \"*) echo 'fatal: out of memory' >&2; exit 128 ;;\n" +
 		"esac\nexec \"$GIT\" \"$@\"\n"
 
 	code, report, stderr := endedInTime(t, start(t, dir, before(t, ending), "-base", base))
@@ -115,7 +116,7 @@ func TestAGitThatFailsAfterItAnsweredIsSaid(t *testing.T) {
 	base := committed(t, dir)
 
 	failing := "case \" $* \" in\n" +
-		"*\" cat-file \"*) \"$GIT\" \"$@\"; echo 'fatal: late' >&2; exit 1 ;;\n" +
+		"*\" cat-file --batch \"*) \"$GIT\" \"$@\"; echo 'fatal: late' >&2; exit 1 ;;\n" +
 		"esac\nexec \"$GIT\" \"$@\"\n"
 
 	code, report, stderr := endedInTime(t, start(t, dir, before(t, failing), "-base", base))
@@ -128,5 +129,41 @@ func TestAGitThatFailsAfterItAnsweredIsSaid(t *testing.T) {
 
 	if code != 2 {
 		t.Fatalf("status %d", code)
+	}
+}
+
+// A git that fails on the name of a base, or is stopped there, is said as
+// git failing: only a git that ends by itself and says nothing says that the
+// name is none.
+func TestAGitThatFailsOnTheBaseIsNotANameThatIsNone(t *testing.T) {
+	t.Parallel()
+
+	const fatal = "echo 'fatal: bad object HEAD' >&2; exit 128"
+
+	for _, failing := range []struct{ when, how, said string }{
+		{"--verify", fatal, "git rev-parse: exit status 128: fatal: bad object HEAD"},
+		{"--verify", "echo 'error: bad object HEAD' >&2; exit 1", "git rev-parse: exit status 1: error: bad object HEAD"},
+		{"--verify", "kill -KILL $$", "git rev-parse: signal: killed"},
+		// The second time git is asked: for what a tag is of.
+		{"^{}", fatal, "git rev-parse: exit status 128: fatal: bad object HEAD"},
+		{"^{}", "kill -KILL $$", "git rev-parse: signal: killed"},
+		// The third: for what the object is.
+		{"cat-file -t", fatal + "\n", "git cat-file: exit status 128: fatal: bad object HEAD"},
+		{"cat-file -t", "exit 1", "git cat-file: exit status 1"},
+	} {
+		host := serve(t, always(http.StatusForbidden))
+		dir := linking(t, quick, host.URL+"/a")
+		committed(t, dir)
+
+		script := "case \" $* \" in\n*\"" + failing.when + " \"*) " + failing.how + " ;;\nesac\nexec \"$GIT\" \"$@\"\n"
+
+		code, report, stderr := endedInTime(t, start(t, dir, before(t, script), "-base", "HEAD"))
+
+		same(t, report, "README.md:1: "+host.URL+"/a: refused: 403 Forbidden\n\n"+counted(1, 1, 0, 0, 1, 0))
+		same(t, stderr, "anchorite: -base "+failing.said+": git failed\n")
+
+		if code != 2 {
+			t.Fatalf("%+v: status %d", failing, code)
+		}
 	}
 }

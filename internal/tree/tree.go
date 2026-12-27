@@ -164,21 +164,38 @@ func At(ctx context.Context, dir, commit string) (*Tree, error) {
 	// what is written after one that ends in a pattern, `:/text`, joins the
 	// pattern.
 	named, err := git(ctx, dir, "rev-parse", "--verify", "--quiet", "--end-of-options", commit)
+	if err != nil {
+		return nil, unnamed(ctx, commit, err)
+	}
+
 	object := strings.TrimSpace(string(named))
 
 	// git gives a name that excludes, `^old`, back with its mark: only an
 	// object goes on.
-	if err != nil || strings.Trim(object, "0123456789abcdef") != "" {
+	if strings.Trim(object, "0123456789abcdef") != "" {
 		return nil, fmt.Errorf("%s: %w", commit, ErrNoCommit)
 	}
 
-	// One that names a tree or a file is no commit.
-	named, err = git(ctx, dir, "rev-parse", "--verify", "--quiet", "--end-of-options", object+"^{commit}")
+	// A tag is of what it names, and an object the repository does not hold
+	// is none.
+	named, err = git(ctx, dir, "rev-parse", "--verify", "--quiet", "--end-of-options", object+"^{}")
 	if err != nil {
-		return nil, fmt.Errorf("%s: %w", commit, ErrNoCommit)
+		return nil, unnamed(ctx, commit, err)
 	}
 
 	whole := strings.TrimSpace(string(named))
+
+	// One that names a tree or a file is no commit. git is asked what the
+	// object is: asked for a commit, it says of a tree what it says of an
+	// object it cannot read.
+	kind, err := git(ctx, dir, "cat-file", "-t", whole)
+	if err != nil {
+		return nil, err
+	}
+
+	if strings.TrimSpace(string(kind)) != "commit" {
+		return nil, fmt.Errorf("%s: %w", commit, ErrNoCommit)
+	}
 
 	about, err := git(ctx, dir, "rev-parse", "--show-toplevel", "--short", whole)
 	if err != nil {
@@ -218,6 +235,45 @@ func At(ctx context.Context, dir, commit string) (*Tree, error) {
 	slices.Sort(files.names)
 
 	return planted(files), nil
+}
+
+// unnamed is the error of a name git did not resolve. Asked to verify a name
+// quietly, git says nothing of one that is none, and ends in failure, with a
+// status that is not always the same. A git that said something failed. So
+// did one that did not end by itself: stopped by a signal, or with the run,
+// when on Windows it ends as one that found no name does.
+func unnamed(ctx context.Context, commit string, err error) error {
+	var (
+		failed *gitError
+		ended  *exec.ExitError
+	)
+
+	if ctx.Err() == nil && errors.As(err, &failed) && failed.said == "" &&
+		errors.As(failed.ended, &ended) && ended.Exited() {
+		return fmt.Errorf("%s: %w", commit, ErrNoCommit)
+	}
+
+	return err
+}
+
+// gitError is git ending in failure: how it ended, and what it said.
+type gitError struct {
+	subcommand string
+	ended      error
+	said       string
+}
+
+func (e *gitError) Error() string {
+	// A git that was stopped says nothing.
+	if e.said == "" {
+		return fmt.Sprintf("git %s: %v: %v", e.subcommand, e.ended, ErrGit)
+	}
+
+	return fmt.Sprintf("git %s: %v: %s: %v", e.subcommand, e.ended, e.said, ErrGit)
+}
+
+func (e *gitError) Unwrap() []error {
+	return []error{e.ended, ErrGit}
 }
 
 const (
@@ -553,13 +609,11 @@ func git(ctx context.Context, dir, subcommand string, arguments ...string) ([]by
 	command.Stderr = &said
 
 	out, err := command.Output()
-	if err != nil {
-		return nil, fmt.Errorf(
-			"git %s: %w: %s: %w", subcommand, err, strings.TrimSpace(said.String()), ErrGit,
-		)
+	if err == nil {
+		return out, nil
 	}
 
-	return out, nil
+	return nil, &gitError{subcommand: subcommand, ended: err, said: strings.TrimSpace(said.String())}
 }
 
 // walk gives a tree that is no repository its names: every file under its
