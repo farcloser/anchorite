@@ -13,10 +13,12 @@ const (
 	Held
 )
 
-// Of returns the outcome of an answer: a dead link is held.
+// Of returns the outcome of an answer: a link that is not alive is held.
 func Of(answer ask.Answer) Outcome {
-	if answer == ask.Dead {
+	switch answer {
+	case ask.Dead, ask.Refused, ask.Unanswered:
 		return Held
+	case ask.Alive:
 	}
 
 	return None

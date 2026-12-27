@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"go.farcloser.world/anchorite/internal/ask"
 	"go.farcloser.world/anchorite/internal/config"
@@ -31,8 +32,12 @@ const (
 	Incomplete = 2
 )
 
-// ErrNoFile is a path the run was given that names nothing in the tree.
-var ErrNoFile = errors.New("no such file in the tree")
+var (
+	// ErrNoFile is a path the run was given that names nothing in the tree.
+	ErrNoFile = errors.New("no such file in the tree")
+	// ErrInterrupted is a run that was told to stop before its end.
+	ErrInterrupted = errors.New("interrupted")
+)
 
 // Options is what a run was told.
 type Options struct {
@@ -43,6 +48,12 @@ type Options struct {
 	// Paths is the files and directories to read; none is the whole tree.
 	Paths  []string
 	Format report.Format
+	// Offline is a check that asks no host, and Patience how long one that
+	// does may take.
+	Offline  bool
+	Patience time.Duration
+	// Version is the command's, which a request names.
+	Version string
 }
 
 // List reports what a check would ask, and asks nothing. It returns the exit
@@ -51,30 +62,45 @@ func List(ctx context.Context, options Options, stdout, stderr io.Writer) int {
 	status := Complete
 	complain := complaining(&status, stderr)
 
-	_, listing, read := gathered(ctx, options, complain)
+	found, read := gathered(ctx, options, complain)
 	if !read {
 		return status
 	}
 
-	if err := report.List(stdout, options.Format, listing); err != nil {
+	if err := report.List(stdout, options.Format, found.listing); err != nil {
 		complain(err)
 	}
 
 	return status
 }
 
-// Check asks the links into the tree and reports the ones that are not
-// alive; a link to a host is skipped. It returns the exit status.
+// Check asks the links and reports the ones that are not alive. Offline, a
+// link to a host is skipped. It returns the exit status.
 func Check(ctx context.Context, options Options, stdout, stderr io.Writer) int {
 	status := Complete
 	complain := complaining(&status, stderr)
 
-	files, listing, read := gathered(ctx, options, complain)
+	found, read := gathered(ctx, options, complain)
 	if !read {
 		return status
 	}
 
-	checking := report.Checking{Files: listing.Files, Unused: listing.Unused}
+	listing := found.listing
+	replies := map[string]ask.Reply{}
+
+	if !options.Offline {
+		replies = ask.Web(ctx, ask.Settings{
+			Config:   found.settings,
+			Patience: options.Patience,
+			Agent:    "anchorite/" + options.Version + " (+https://github.com/farcloser/anchorite)",
+		}, addresses(listing))
+
+		if ctx.Err() != nil {
+			complain(ErrInterrupted)
+		}
+	}
+
+	checking := report.Checking{Files: listing.Files, Unused: listing.Unused, Offline: options.Offline}
 	holds := false
 
 	for _, written := range listing.Places {
@@ -82,10 +108,12 @@ func Check(ctx context.Context, options Options, stdout, stderr io.Writer) int {
 
 		switch {
 		case written.Excluded != nil || written.Target.Kind == resolve.NotAsked:
-		case written.Target.Kind == resolve.Web:
+		case written.Target.Kind == resolve.Web && options.Offline:
 			result.Skipped = true
+		case written.Target.Kind == resolve.Web:
+			result.Reply = replies[written.Target.Link]
 		case written.Target.Kind == resolve.Tree:
-			result.Reply = ask.InTree(files, written.Target)
+			result.Reply = ask.InTree(found.files, written.Target)
 		default:
 			result.Reply = ask.Unfollowed(written.Target)
 		}
@@ -106,6 +134,25 @@ func Check(ctx context.Context, options Options, stdout, stderr io.Writer) int {
 	return status
 }
 
+// addresses returns the web targets a run asks, each once, in the order the
+// tree writes them.
+func addresses(listing report.Listing) []string {
+	var asked []string
+
+	seen := map[string]bool{}
+
+	for _, written := range listing.Places {
+		link := written.Target.Link
+		if written.Excluded == nil && written.Target.Kind == resolve.Web && !seen[link] {
+			seen[link] = true
+
+			asked = append(asked, link)
+		}
+	}
+
+	return asked
+}
+
 // complaining returns what a run calls with a failure of its own: it says
 // so on stderr, and the run is no longer complete.
 func complaining(status *int, stderr io.Writer) func(error) {
@@ -116,28 +163,38 @@ func complaining(status *int, stderr io.Writer) func(error) {
 	}
 }
 
-// gathered opens the tree a run starts in and returns it with every place it
-// writes a link, or false when the run cannot start.
-func gathered(ctx context.Context, options Options, complain func(error)) (*tree.Tree, report.Listing, bool) {
+// gathering is what a run starts from: its configuration, the tree it
+// starts in, and every place the tree writes a link.
+type gathering struct {
+	settings *config.Config
+	files    *tree.Tree
+	listing  report.Listing
+}
+
+// gathered returns what a run starts from, or false when the run cannot
+// start.
+func gathered(ctx context.Context, options Options, complain func(error)) (gathering, bool) {
 	settings, err := config.Load(options.Configs)
 	if err != nil {
 		complain(err)
 
-		return nil, report.Listing{}, false
+		return gathering{}, false
 	}
 
 	files, err := tree.Open(ctx, options.Dir)
 	if err != nil {
 		complain(err)
 
-		return nil, report.Listing{}, false
+		return gathering{}, false
 	}
 
 	for _, unread := range files.Unread() {
 		complain(unread)
 	}
 
-	return files, links(files, settings, options.Paths, complain), true
+	return gathering{
+		settings: settings, files: files, listing: links(files, settings, options.Paths, complain),
+	}, true
 }
 
 // exclusions is the exclude patterns of a run, and which of them took a link

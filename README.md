@@ -8,9 +8,9 @@ It is written to replace lychee in
 between "the page is gone" and "the host did not answer" decides whether a
 pull request fails.
 
-[The design](./docs/design.md) says what it is for and how it is built. Of its commands,
-two are there. `anchorite list` reports every link the tree's files write, with what each
-resolves to and whether it would be asked, and asks nothing. `anchorite check -offline`
-asks the links into the tree, and fails when the tree has no file for one. `anchorite
-check` without `-offline`, which asks the web, is not written yet, and there is no
-release.
+[The design](./docs/design.md) says what it is for and how it is built. `anchorite list` reports every link the tree's files write, with what each resolves to
+and whether it would be asked, and asks nothing. `anchorite check` asks them: a link into
+the tree of the tree, and a link to the web of its host, each host in its pace. It fails
+on a link that is dead, refused or unanswered. Not written yet: `-base`, under which a
+pull request answers only for the links it adds, and GitHub's links through its API;
+there is no release.

@@ -150,7 +150,7 @@ takes one dash.
 | `-config file` | A configuration file. Given several times, the files are merged in order. | None: anchorite looks for no file on its own. |
 | `-base commit` | The commit a pull request starts from. A refused or an unanswered link does not fail the run when that commit already has the same link. A dead link fails it either way. | None: every refused and every unanswered link fails the run. |
 | `-offline` | Ask no host: links into the tree are checked, and links to the web are skipped. | Off. |
-| `-patience duration` | The time the run may take. | `5m` |
+| `-patience duration` | The time the run may take to ask the web. | `5m` |
 | `-format text\|json` | The report's format. | `text` |
 
 | Need | Command |
@@ -246,7 +246,11 @@ note: exclude '^https://gone\.farcloser\.world/' matches no link (.lint-links.to
 The first number counts the places a link is written. Every other number counts distinct
 links: a dead link written in three places is one dead link and three lines. Equal links
 are asked once. What follows the answer on a line is its detail, which the JSON report
-has as the `detail` of each request. An answer that came after a redirect names the address that gave it.
+has as the link's `detail`. An answer that came after a redirect names the address that
+gave it. A request that had no reply says why in place of a status: `no connection`,
+`no reply within 20s`, `the TLS handshake did not complete`, `the name
+gone.farcloser.world does not exist`, with the transport's own words after the first and
+the third, and after a redirect the address that was asked.
 Under `-offline` the first counting line ends with the number of links skipped. Times are
 UTC. The report is sorted by file and line, so two runs on one tree differ only where the
 web did.
@@ -269,6 +273,7 @@ The JSON report holds the same for every link, alive ones included. Example, two
       "places": [{"file": "docs/api.md", "line": 8,
                   "written": "https://busy.farcloser.world/v2"}],
       "answer": "unanswered",
+      "detail": "429 at 14:02:10, 429 at 14:03:12",
       "outcome": "let through",
       "asked": [
         {"at": "2026-12-24T14:02:10Z", "url": "https://busy.farcloser.world/v2",
@@ -287,8 +292,9 @@ The JSON report holds the same for every link, alive ones included. Example, two
 
 `link` is the link as resolved, and each place has the link as it is `written` there.
 `asked` has one entry for each request, a redirect's included, with the address it went
-to; a link into the tree has none, and what there is to say of its answer is the link's
-own `detail`. `outcome` is `held` or `let through`, and is left out of a link that needs
+to, its `status`, and as its `detail` the status in words, or why there was no reply and
+then no `status`. A link into the tree has none. The link's own `detail` is the text
+report's. `outcome` is `held` or `let through`, and is left out of a link that needs
 nothing. A link with no answer has no `answer`: it has `unasked`, which is `excluded`,
 with the `pattern` and the `config` file it came from, `not asked`, with why as its
 `detail`, or `skipped`.
@@ -346,7 +352,7 @@ from:
 |---|---|
 | `0` | The run was complete, and no link is held. |
 | `1` | The run was complete, and at least one link is held. |
-| `2` | The run was not complete: a wrong flag, a configuration that does not parse, a base that is no commit of the repository, a path that names nothing in the tree, a file or a directory that could not be read, a token that GitHub rejected. What could be checked is still reported. |
+| `2` | The run was not complete: a wrong flag, a configuration that does not parse, a base that is no commit of the repository, a path that names nothing in the tree, a file or a directory that could not be read, a token that GitHub rejected, an interrupt. What could be checked is still reported. |
 
 ## Facts the design rests on
 
@@ -641,7 +647,14 @@ first row it fits:
 
 "The host's name does not exist" is the resolver's own reply, and counts only in a run
 where the resolver gave at least one name its address. In a run where it gave none, every
-such name is unanswered (decision 6).
+such name is unanswered (decision 6). A target that gets this reply before the resolver
+gave any name its address waits for one, or for the first request of every other target
+to be over: it is then dead, or unanswered and asked again as any unanswered target is.
+The run's last word is the same rule: a name that does not exist is dead when, by the
+end, the resolver gave some name its address.
+
+A `Location` is read from the address that sent it, without its fragment. One that does
+not parse, or that names no host, is no web target and no other scheme: dead.
 
 anchorite follows redirects itself (decision 16). Each hop is a request of its own, to
 the host it names, under that host's pacing; the answer is the last hop's, and a rate
@@ -649,7 +662,9 @@ limit pauses the host that sent it, whichever link led there.
 
 Requests go through xhttp's transport, set for the public web: `http` links are asked
 (`Cleartext`), with any TLS version and key exchange Go has by default (`Legacy`) and any
-key the standard library verifies (`AnyKeys`) (F7, decision 17).
+key the standard library verifies (`AnyKeys`) (F7, decision 17). The transport takes the
+environment's proxy, as xhttp's does: what a proxy answers in a host's place is read as
+the host's.
 
 The request says who asks: `User-Agent: anchorite/<version>
 (+https://github.com/farcloser/anchorite)`.
@@ -660,9 +675,14 @@ counted as skipped.
 #### Hosts and pacing
 
 A host is a scheme, a name and a port. Every request of a run, a hop included, belongs to
-one host, and each host has its own transport, built from xhttp's limits (F7) with that
-host's `interval` and `parallel`. Sixteen requests are in flight at most, across all
-hosts; that number is not a setting.
+one host, and each host has its own transport, with that host's `parallel` as xhttp's
+limit (F7). Sixteen requests are in flight at most, across all hosts; that number is not a
+setting. A request takes its host's place first. It then waits for its host: for a rate
+limit to end, and for `interval` since the request before it left. It takes one of the
+sixteen last, and leaves if its host still lets it; if not, it gives the place back and
+waits again. `interval` is so counted between two requests as they leave, whatever each
+waited for; xhttp's own spacing counts at its gate, before these waits, and is not used.
+`timeout` runs from there: the wait for a place is not counted.
 
 **A rate limit is the host's, not the link's.** When a host answers with a rate limit, no
 request goes to it before the time it gave (F9), or for `again` when it gave none. The
@@ -680,11 +700,17 @@ sooner than `again`. The second reply is the answer. A refused target gets no se
 
 #### Patience
 
-When the patience is spent, the run sends no more requests. What has no answer by then is
+When the patience is spent, the run sends no more requests, and a request in flight is
+given up: it had no reply within what was left. What has no answer by then is
 unanswered, and the report says of each how far it got: `503 at 14:02:11, no second
 request before the patience was spent` for a target that got one request, `no request
-before the patience was spent` for one that got none. A `Retry-After` that reaches past
-the patience is not waited for.
+before the patience was spent` for one that got none, `301 at 14:02:11, no further
+request before the patience was spent` for one a redirect sent on. A wait that reaches
+past the patience is not made, a `Retry-After` or `again`: the target has its last word
+at once, and a run with nothing else to do ends there.
+
+An interrupt ends a run as the patience does. The report says `the run was interrupted`
+where it would say that the patience was spent, and the status is `2`.
 
 #### GitHub through its API
 
@@ -800,8 +826,8 @@ asks: the built binary, run as a child process.
   set them in milliseconds. `Retry-After` counts whole seconds, so those cases wait one.
 - **Extraction** has a corpus: documents with the links expected of each, the traps of F8
   among them, and the bare addresses of F22 as GitHub's API renders them.
-- **Each row of the answers tables and each use case has a case named after it,** except
-  the row of open point 4.
+- **Each row of the answers tables and each use case has a case named after it.** The row
+  of open point 4 has one that a machine with no resolver skips.
 
 Before limen's lane moves to anchorite, two comparisons are run on every one of our
 repositories, and every difference is explained in this document:
@@ -981,4 +1007,6 @@ rejected, and why.
    "no such name" when there is no network is not established; the rule under
    the answers table is there for it, and is to be tried on a laptop with its network off.
 4. **One row no local server reaches.** "The host's name does not exist" needs a
-   resolver that says so. Its test is not designed.
+   resolver that says so. Its test asks the machine's resolver for a name under
+   `.invalid` first, and is skipped where the reply is anything else: it runs on a
+   machine with a network, and proves nothing on one without.
