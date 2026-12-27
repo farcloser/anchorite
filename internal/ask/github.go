@@ -1,7 +1,6 @@
 package ask
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -9,6 +8,7 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -106,10 +106,10 @@ func At(token, api, server string) (GitHub, error) {
 type shaped struct {
 	address     string
 	owner, name string
-	// fields is what is asked of the repository, one for each place the
+	// readings is what is asked of the repository, one for each place the
 	// link's ref may end. A link that has one of them is alive. A link to
 	// the repository itself has none.
-	fields []string
+	readings []reading
 	// lack is what a link is said to have none of, when the API has nothing
 	// to say.
 	lack string
@@ -121,6 +121,40 @@ func (g GitHub) Shaped(address string) bool {
 	_, is := g.shape(address)
 
 	return is
+}
+
+// reading is one way a link may be read: what it asks of the repository, and
+// what GitHub's pages want of it that the API does not.
+type reading struct {
+	field string
+	// kind is the type the object must be of, where the pages take one alone.
+	kind string
+	// bar is asked beside the field, and makes the reading none when it
+	// comes back as a thing of the type barred: the API has the object, and
+	// the pages do not show it.
+	bar, barred string
+}
+
+// fields returns what a reading asks: its field, and its bar when it has one.
+func (r reading) fields() []string {
+	if r.bar == "" {
+		return []string{r.field}
+	}
+
+	return []string{r.field, r.bar}
+}
+
+// has reports whether a reading has its object among the fields a
+// repository came back with.
+func (r reading) has(under map[string]json.RawMessage) bool {
+	is, there := kind(under[r.field])
+	if !there || r.kind != "" && is != r.kind {
+		return false
+	}
+
+	barring, _ := kind(under[r.bar])
+
+	return r.bar == "" || barring != r.barred
 }
 
 // shape reads an address as one of the design's shapes. The shape is exact:
@@ -138,9 +172,9 @@ func (g GitHub) shape(address string) (shaped, bool) {
 		return link, true
 	}
 
-	link.lack, link.fields = asks(segments[repository], segments[repository+1:])
+	link.lack, link.readings = asks(segments[repository], segments[repository+1:])
 
-	return link, len(link.fields) > 0
+	return link, len(link.readings) > 0
 }
 
 // segments returns the segments of the path of an address under GitHub's
@@ -170,10 +204,15 @@ func (g GitHub) segments(address string) ([]string, bool) {
 // asks returns what a link into a repository asks of it, and what the link
 // lacks when the repository has none of it. kind is the segment after the
 // repository's, and more the ones after it. A link of no shape asks nothing.
-func asks(kind string, more []string) (lack string, fields []string) {
+func asks(kind string, more []string) (lack string, readings []reading) {
 	switch {
 	case kind == "commit" && len(more) == 1:
-		return "commit", []string{"object(expression: " + quoted(more[0]+"^{commit}") + ")"}
+		// A commit's page is of a commit's id or of a branch's name: the
+		// API reads a tag's name as its commit, and the page does not.
+		return "commit", []reading{{
+			field: "object(expression: " + quoted(more[0]) + ")", kind: "Commit",
+			bar: "ref(qualifiedName: " + quoted("refs/tags/"+more[0]) + ")", barred: "Ref",
+		}}
 	case (kind == "issues" || kind == "pull") && len(more) == 1:
 		// A number GraphQL's Int does not hold fails the whole request.
 		number, err := strconv.ParseInt(more[0], 10, 32)
@@ -181,31 +220,51 @@ func asks(kind string, more []string) (lack string, fields []string) {
 			return "", nil
 		}
 
-		return "issue or pull request", []string{"issueOrPullRequest(number: " + strconv.FormatInt(number, 10) + ")"}
+		return "issue or pull request", []reading{
+			{field: "issueOrPullRequest(number: " + strconv.FormatInt(number, 10) + ")"},
+		}
 	case kind == "releases" && len(more) > 1 && more[0] == "tag":
-		return "tag", []string{"ref(qualifiedName: " + quoted("refs/tags/"+strings.Join(more[1:], "/")) + ")"}
+		return "tag", []reading{
+			{field: "ref(qualifiedName: " + quoted("refs/tags/"+strings.Join(more[1:], "/")) + ")"},
+		}
 	case kind == "tree", kind == "blob":
-		// A blob is a file of a ref, and a tree may be the ref's own: a blob
-		// with a ref alone, as a tree with none, asks nothing.
-		ends := len(more)
-		if kind == "blob" {
-			ends--
-		}
-
-		if ends > mostPlaces {
-			return "", nil
-		}
-
-		for end := 1; end <= ends; end++ {
-			place := strings.Join(more[:end], "/") + ":" + strings.Join(more[end:], "/")
-			fields = append(fields, "object(expression: "+quoted(place)+")")
-		}
-
-		return "file or directory", fields
+		return "file or directory", places(kind, more)
 	}
 
 	return "", nil
 }
+
+// places returns the readings of a link to a file or a directory, one for
+// each place its ref may end. A blob is a file of a ref, and a tree may be
+// the ref's own: a blob with a ref alone, as a tree with none, has none.
+func places(kind string, more []string) []reading {
+	ends := len(more)
+	if kind == "blob" {
+		ends--
+	}
+
+	if ends < 1 || ends > mostPlaces {
+		return nil
+	}
+
+	readings := make([]reading, 0, ends)
+
+	for end := 1; end <= ends; end++ {
+		place := strings.Join(more[:end], "/") + ":" + strings.Join(more[end:], "/")
+		readings = append(readings, reading{field: "object(expression: " + quoted(place) + ")"})
+	}
+
+	// An id may be a tag's own, which the API reads as the tag's commit
+	// and no page does: asked by itself, it then comes back as a tag.
+	if id.MatchString(more[0]) {
+		readings[0].bar, readings[0].barred = "object(expression: "+quoted(more[0])+")", "Tag"
+	}
+
+	return readings
+}
+
+// id matches what may be the id of an object of git's, whole or cut short.
+var id = regexp.MustCompile(`^[0-9A-Fa-f]{4,40}$`)
 
 // quoted is a string as a GraphQL document writes one: every string of
 // JSON's is one of GraphQL's.
@@ -222,14 +281,15 @@ func quoted(text string) string {
 // repository under an alias, and in it each field under another.
 type document struct {
 	text string
-	// repository is the alias of each link's repository, and fields the
-	// aliases of what is asked for the link.
+	// repository is the alias of each link's repository, and readings what
+	// is asked for the link, the field and the bar of each being the aliases
+	// they are asked under.
 	repository []string
-	fields     [][]string
+	readings   [][]reading
 }
 
 func written(links []shaped) document {
-	doc := document{repository: make([]string, len(links)), fields: make([][]string, len(links))}
+	doc := document{repository: make([]string, len(links)), readings: make([][]reading, len(links))}
 	aliases := map[string]string{}
 
 	var (
@@ -250,10 +310,17 @@ func written(links []shaped) document {
 
 		doc.repository[position] = alias
 
-		for split, field := range link.fields {
-			name := "l" + strconv.Itoa(position) + "s" + strconv.Itoa(split)
-			doc.fields[position] = append(doc.fields[position], name)
-			bodies[key].WriteString(" " + name + ": " + field + " { __typename }")
+		for split, read := range link.readings {
+			under := read
+			under.field = "l" + strconv.Itoa(position) + "s" + strconv.Itoa(split)
+			bodies[key].WriteString(" " + under.field + ": " + read.field + " { __typename }")
+
+			if read.bar != "" {
+				under.bar = "l" + strconv.Itoa(position) + "b" + strconv.Itoa(split)
+				bodies[key].WriteString(" " + under.bar + ": " + read.bar + " { __typename }")
+			}
+
+			doc.readings[position] = append(doc.readings[position], under)
 		}
 	}
 
@@ -280,6 +347,25 @@ type fault struct {
 	Message string `json:"message"`
 }
 
+// leads returns where a fault's path leads, as faults names it: through two
+// aliases at most, a repository's and a field's.
+func (f fault) leads() string {
+	const aliases = 2
+
+	var names []string
+
+	for _, step := range f.Path {
+		name, is := step.(string)
+		if !is || len(names) == aliases {
+			break
+		}
+
+		names = append(names, name)
+	}
+
+	return strings.Join(names, "/")
+}
+
 // answer is a reply of the API's. Message is what GitHub sends in place of
 // the rest, with a status that is not 200.
 type answer struct {
@@ -303,28 +389,15 @@ func (a answer) faults(doc document) faults {
 	for position, repository := range doc.repository {
 		asked[repository] = true
 
-		for _, field := range doc.fields[position] {
-			asked[repository+"/"+field] = true
+		for _, read := range doc.readings[position] {
+			for _, field := range read.fields() {
+				asked[repository+"/"+field] = true
+			}
 		}
 	}
 
-	// A path leads through two aliases at most: a repository's, and a
-	// field's.
-	const aliases = 2
-
 	for _, failed := range a.Errors {
-		var names []string
-
-		for _, step := range failed.Path {
-			name, is := step.(string)
-			if !is || len(names) == aliases {
-				break
-			}
-
-			names = append(names, name)
-		}
-
-		if key := strings.Join(names, "/"); asked[key] {
+		if key := failed.leads(); asked[key] {
 			sorted.led[key] = append(sorted.led[key], failed)
 		} else {
 			sorted.stray = append(sorted.stray, failed)
@@ -335,20 +408,26 @@ func (a answer) faults(doc document) faults {
 }
 
 // link answers for one link by the first row of the design's table it fits.
-func (a answer) link(link shaped, repository string, fields []string, faults faults) attempt {
+func (a answer) link(link shaped, repository string, readings []reading, faults faults) attempt {
 	failed := slices.Clone(faults.led[repository])
 
 	if under := a.Data[repository]; under != nil {
-		if len(fields) == 0 {
+		if len(readings) == 0 {
 			return attempt{answer: Alive}
 		}
 
-		for _, field := range fields {
-			if value := under[field]; len(value) > 0 && !bytes.Equal(value, []byte("null")) {
-				return attempt{answer: Alive}
+		for _, read := range readings {
+			before := len(failed)
+
+			for _, field := range read.fields() {
+				failed = append(failed, faults.led[repository+"/"+field]...)
 			}
 
-			failed = append(failed, faults.led[repository+"/"+field]...)
+			// A bar that came back with an error bars nothing, and its
+			// null does not say that no such thing is there.
+			if len(failed) == before && read.has(under) {
+				return attempt{answer: Alive}
+			}
 		}
 	}
 
@@ -366,6 +445,18 @@ func (a answer) link(link shaped, repository string, fields []string, faults fau
 	what := fromAPI + "no such " + link.lack
 
 	return attempt{answer: Dead, what: what, short: what}
+}
+
+// kind is the type of the object a field came back as, when it came back as
+// one.
+func kind(value json.RawMessage) (string, bool) {
+	var object map[string]string
+
+	if json.Unmarshal(value, &object) != nil || object == nil {
+		return "", false
+	}
+
+	return object["__typename"], true
 }
 
 // mistaken answers for a link by its own errors, when it has one: the first
@@ -437,7 +528,7 @@ func (a *asking) post(ctx context.Context, links []shaped) round {
 		out := round{sent: true, tried: make([]attempt, len(links))}
 
 		for position, link := range links {
-			out.tried[position] = reply.link(link, doc.repository[position], doc.fields[position], faults)
+			out.tried[position] = reply.link(link, doc.repository[position], doc.readings[position], faults)
 			out.tried[position].asked = []Request{got.Request}
 		}
 

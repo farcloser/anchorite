@@ -531,6 +531,30 @@ from:
   whose `master` was renamed. For such a repository `ref(qualifiedName:
   "refs/heads/master")` and `object(expression: "master:<path>")` are both `null`, with no
   error.
+- **F25. On a runner, the API with the job's token and the pages agree on 1075 links of
+  1076, and the one is a tag's id.** Run on 2026-12-27 in a job of anchorite's on
+  `ubuntu-24.04`, granted `contents: read`
+  ([the run](https://github.com/farcloser/anchorite/actions/runs/52049957561), and
+  [a second](https://github.com/farcloser/anchorite/actions/runs/52051440351) with the
+  same counts): the distinct links to `github.com` that `anchorite list` finds in the 96
+  public repositories of our six organizations that are not archived, 1076, asked by
+  `anchorite check` with the job's token, then with none.
+  - With the token, 1006 were asked of the API and 70 as pages, in 18 seconds: 1063
+    alive, 13 dead, none refused, none unanswered. A request of the job's for a hundred
+    objects of ten repositories reported `rateLimit.cost` 1, of a `limit` of 5000.
+  - With none, the 1076 pages answered in four and a half minutes, two requests at once:
+    1062 alive, 14 dead, and not one `429` or `503` in 1116 replies. What F4 says of
+    runners was not seen, in either run.
+  - The link the two differ on is to `blob/<id>/<path>`, where the id is the one of an
+    annotated tag, the object, and not of its commit: the API has the file, and the page
+    is a `404`.
+  - Asked from a laptop the same day, in `koalaman/shellcheck`: the id of the tag
+    `v0.11.0` is a `404` under `blob/`, `tree/` and `commit/`, and cut to ten digits
+    under `blob/` and `commit/`, where the id of its commit is a `200` under both. The
+    tag's name is a `200` under `blob/` and `tree/`, and a `404` under `commit/`, where
+    `commit/master` is a `200`; `commit/go1.22.0` in `golang/go`, a tag that is no
+    object, is a `404` too. The API's `object(expression:)` is a `Commit` for the tag's
+    name, and a `Tag` for its id.
 
 ## The design
 
@@ -731,14 +755,14 @@ other GitHub link the table does not have, an Actions run among them.
 | Link, under `https://github.com/<owner>/<repo>` | Asked of the repository |
 |---|---|
 | nothing more | that it exists |
-| `/commit/<sha>` | the commit with that id |
+| `/commit/<commit>` | the commit of that id, or of the branch of that name |
 | `/blob/<ref>/<path>`, `/tree/<ref>/<path>`, `/tree/<ref>` | the object at `<ref>:<path>` |
 | `/issues/<n>`, `/pull/<n>` | the issue or pull request with that number |
 | `/releases/tag/<tag>` | the tag, which has a page whether or not it has a release (F16) |
 
 The segments are read as a browser reads them, `%20` as a space. A segment that is empty
 is no shape, so a link that ends with a `/` is a page. `<n>` is a number from 1 that
-GraphQL's `Int` holds; `<sha>` is asked as git reads it, a short id included; `<tag>` may
+GraphQL's `Int` holds; `<commit>` is asked as git reads it, a short id included; `<tag>` may
 hold a `/`; a `blob` link has a path, and a `tree` link may have none.
 
 A `ref` may hold a `/`, and the link does not say where it ends:
@@ -746,6 +770,16 @@ A `ref` may hold a `/`, and the link does not say where it ends:
 `release/1.2`. Every split is asked in the same request, and the link is alive when one of
 them is there. Each split is written whole, so a link of many segments would ask for the
 square of its length: one with more than 64 splits is no shape, and is a page.
+
+Where a commit goes, the API reads a tag as the commit it is of, and GitHub's pages do
+not (F25): a commit's page is of a commit's id or of a branch's name, and no page is under
+the id of a tag, which is an object of its own. So a `/commit/` link has its object when
+what it names is a commit and no tag has that name. And a `<ref>` that may be an id, four
+to forty hexadecimal digits, is asked by itself beside its path, and the link has no
+object under it when it comes back as a tag. A link the API has this way and the pages do
+not is dead by the table below, and is then asked as a page, as every link it calls dead.
+When what is asked beside comes back with an error, the API has not said which it is: the
+link has no object there either, and the error is the link's.
 
 One request carries up to a hundred links, of any number of repositories, and a request
 of that size cost one point of the token's allowance (F16): limen's 200 such links are two
@@ -894,7 +928,8 @@ repositories, and every difference is explained in this document:
 - `anchorite list` against `lychee --dump`: the links found (F23 is that comparison on
   2026-12-25);
 - on an Actions runner, with the job's token, the API's answer for each GitHub link
-  against its page's: the table of shapes holds only as far as the two agree.
+  against its page's: the table of shapes holds only as far as the two agree (F25 is that
+  comparison on 2026-12-27, on our public repositories).
 
 ### Distribution
 
@@ -1054,9 +1089,8 @@ rejected, and why.
    a request to GitHub, a patience of five minutes. They are reasoned, not measured;
    `again` at a minute is today's lane. The comparisons under [Testing](#testing) set
    them.
-2. **The job's token.** F16 was measured with a user's token. What a GraphQL request
-   costs the `GITHUB_TOKEN` of a job, and what that token may ask, are to be established
-   on a runner. The lane's job is granted `contents: read` alone
+2. **The job's token in a private repository.** F25 is of public repositories. The
+   lane's job is granted `contents: read` alone
    ([limen-security.yaml](https://github.com/farcloser/limen/blob/0f689ccca5db49c581621e2592f7216280660751/.github/workflows/limen-security.yaml#L28-L29));
    whether a private repository's own issues and pull requests then answer `FORBIDDEN`,
    and are held as refused, is not known. And a private repository's links of no shape
