@@ -224,9 +224,9 @@ no change.
 The text report has one line for each place a dead, a refused or an unanswered link is
 written, a second line under one that is let through, a line for each note, and two lines
 that count. Alive, excluded, not asked and skipped links have no line. A control
-character in a name or in a link is written as its code, `\x1b`, here, in what `list`
-prints and in what a run says on standard error: as it is, it would end the line or reach
-the terminal. So is a byte that is no UTF-8. Example:
+character in a name, in a link or in a detail is written as its code, `\x1b`, here, in
+what `list` prints and in what a run says on standard error: as it is, it would end the
+line or reach the terminal. So is a byte that is no UTF-8. Example:
 
 ```text
 docs/install.md:14: https://go.farcloser.world/gone: dead: 404 Not Found
@@ -251,15 +251,23 @@ Under `-offline` the first counting line ends with the number of links skipped. 
 UTC. The report is sorted by file and line, so two runs on one tree differ only where the
 web did.
 
-The JSON report holds the same for every link, alive ones included. Example, one link:
+The JSON report holds the same for every link, alive ones included. Example, two links:
 
 ```json
 {
   "schema": 1,
   "links": [
     {
+      "link": "docs/Setup.md",
+      "places": [{"file": "README.md", "line": 31, "written": "./docs/Setup.md"}],
+      "answer": "dead",
+      "detail": "no such file in the tree (docs/setup.md differs by case)",
+      "outcome": "held"
+    },
+    {
       "link": "https://busy.farcloser.world/v2",
-      "places": [{"file": "docs/api.md", "line": 8}],
+      "places": [{"file": "docs/api.md", "line": 8,
+                  "written": "https://busy.farcloser.world/v2"}],
       "answer": "unanswered",
       "outcome": "let through",
       "asked": [
@@ -270,14 +278,20 @@ The JSON report holds the same for every link, alive ones included. Example, one
       ]
     }
   ],
+  "notes": [{"exclude": "^https://gone\\.farcloser\\.world/", "config": ".lint-links.toml"}],
   "count": {"written": 212, "files": 37, "distinct": 150, "alive": 136, "dead": 3,
             "refused": 1, "unanswered": 3, "excluded": 5, "not_asked": 2, "skipped": 0,
             "held": 6, "let_through": 1}
 }
 ```
 
+`link` is the link as resolved, and each place has the link as it is `written` there.
 `asked` has one entry for each request, a redirect's included, with the address it went
-to.
+to; a link into the tree has none, and what there is to say of its answer is the link's
+own `detail`. `outcome` is `held` or `let through`, and is left out of a link that needs
+nothing. A link with no answer has no `answer`: it has `unasked`, which is `excluded`,
+with the `pattern` and the `config` file it came from, `not asked`, with why as its
+`detail`, or `skipped`.
 
 Reports go to standard output. What anchorite has to say about itself goes to standard
 error: a file it could not read, a token it was not given, or that GitHub rejected.
@@ -467,7 +481,6 @@ from:
   Tried on 2026-12-24 on macOS, with Go 1.27.5 and xhttp v0.1.0 under `Legacy` and
   `AnyKeys`: a child process given a local server's own certificate in that variable got
   `200` over TLS 1.3, and without the variable `certificate signed by unknown authority`.
-
 - **F22. github.com reads a bare address by cmark-gfm's rules, then links more in a pass
   whose rules are not published; goldmark's Linkify follows neither.** cmark-gfm's
   [autolink extension](https://github.com/github/cmark-gfm/blob/7fe8904ee31fa24b772ae565c4908b1394850de6/extensions/autolink.c#L38-L296)
@@ -545,7 +558,8 @@ out of the tree.
 A directory is in a repository when it or a directory above it holds a `.git`. There, git
 failing ends the run with status `2`: the directory is never walked in git's place.
 Outside a repository the directory is walked as it is, hidden files included, and `-base`
-is an error. A directory under it that cannot be opened is an error too: the rest is
+is an error. A directory that holds no file is a name of the tree there, as it is none in
+a repository, where git names files only. A directory under it that cannot be opened is an error too: the rest is
 read, and the run ends with status `2`.
 
 Files whose path matches an `exclude_path` pattern are not read. Of the rest, a file is
@@ -607,7 +621,8 @@ baseline patterns match nothing in most repositories.
 
 A tree target is looked up in the tree's names: alive when a file or a directory has that
 name, dead otherwise. The report adds the name that differs only by case when there is
-one, and the submodule's name when the path runs into one.
+one, and the repository's name when the path runs into a submodule or into another
+repository inside the tree.
 
 A web target gets a `GET` (decision 4). The body is not read. The reply is sorted by the
 first row it fits:
@@ -941,8 +956,7 @@ rejected, and why.
     written to be read, not followed, and lychee leaves it out too (F18). Rejected:
     asking it, which makes a dead link of every example under `.test` or `.invalid`.
 19. **A bare address is read by cmark-gfm's rules, written in anchorite** (2026-12-25,
-    F22). An
-    address read with the `;` after it is asked with it, and found dead. Rejected:
+    F22). An address read with the `;` after it is asked with it, and found dead. Rejected:
     goldmark's Linkify, which stays for mail addresses alone, since those are not asked;
     Linkify with other expressions, which moves where an address starts and not where it
     ends; and github.com's later pass, whose rules are not published. An address that

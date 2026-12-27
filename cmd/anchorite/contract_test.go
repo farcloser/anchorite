@@ -1,14 +1,21 @@
 // The contract of the command, from docs/design.md, as far as it is built:
-// `anchorite list` and `anchorite version`.
+// `anchorite check -offline`, `anchorite list` and `anchorite version`.
 //
+//   - U5: a link into the tree points at a file the tree has, by git's names
+//     and with no network. A dead link is held, and the status is 1.
+//   - check's report: one line for each place a dead link is written, with
+//     the link as written and why; a note for each exclusion that matches no
+//     link; two lines that count. Alive, excluded, not asked and skipped links
+//     have no line. A link to a host is skipped.
 //   - Commands: `list` reports what a check would ask and asks nothing. A path
 //     is a file or a directory of the tree; with none, the whole tree is read.
 //     `-config` is given several times and the files are merged in order;
 //     `-format` is text or json. Reports go to standard output, and what
 //     anchorite has to say about itself to standard error.
-//   - Exit status: 0 when the run was complete, 2 when it was not: a wrong
-//     flag, a configuration that does not parse, a file that could not be
-//     read. What could be read is still reported.
+//   - Exit status: 0 when the run was complete and holds no link, 1 when it
+//     holds one, 2 when it was not complete: a wrong flag, a configuration
+//     that does not parse, a file that could not be read. What could be read
+//     is still reported.
 //   - tree: the checkout is the files git tracks and the untracked ones it
 //     does not ignore; outside a repository the directory is walked as it is,
 //     hidden files included. A file is read when its name ends in .md,
@@ -921,12 +928,509 @@ func TestAWrongCommandOrFlagEndsTheRun(t *testing.T) {
 		{"list", "-config"},
 		{"list", "-base", "HEAD"},
 		{"list", "-unknown"},
+		{"list", "-offline"},
+		{"check", "-offline", "-format", "yaml"},
+		{"check", "-offline", "-unknown"},
 		{"version", "extra"},
 	} {
 		status, stdout, stderr := anchorite(t, dir, arguments...)
-		if status != 2 || stdout != "" || !strings.Contains(stderr, "usage:\n  anchorite list ") {
+		if status != 2 || stdout != "" || !strings.Contains(stderr, "usage:\n  anchorite check ") {
 			t.Errorf("%q: status %d, report %q, standard error %q", arguments, status, stdout, stderr)
 		}
+	}
+}
+
+// checked runs `anchorite check -offline` and returns its status and its
+// report, which it must give with nothing on standard error.
+func checked(t *testing.T, dir string, arguments ...string) (status int, report string) {
+	t.Helper()
+
+	status, stdout, stderr := anchorite(t, dir, append([]string{"check", "-offline"}, arguments...)...)
+	if stderr != "" {
+		t.Fatalf("status %d, standard error %q, report:\n%s", status, stderr, stdout)
+	}
+
+	return status, stdout
+}
+
+// U5, and the report: a line for each place a dead link is written, with the
+// link as written. A link to a host is skipped, and nothing else has a line.
+func TestCheckHoldsALinkTheTreeHasNoFileFor(t *testing.T) {
+	t.Parallel()
+
+	dir := repository(t, map[string]string{
+		"README.md": "[guide](docs/guide.md#install) [docs](docs/) [root](/) [self](README.md?plain=1)\n" +
+			"[gone](docs/gone.md) [again](./docs/gone.md#part)\n" +
+			"[out](../outside.md) [web](https://go.farcloser.world/a) [mail](mailto:a@farcloser.world)\n" +
+			"[wiki](docs/wiki.md) [top](#top)\n",
+		"docs/guide.md": "[up](../README.md) [gone](gone.md) [root](/docs/guide.md) [no root](/guide.md)\n",
+		"links.toml":    "exclude = ['wiki', 'never']\n",
+	})
+
+	status, report := checked(t, dir, "-config", "links.toml")
+
+	same(t, report, `README.md:2: docs/gone.md: dead: no such file in the tree
+README.md:2: ./docs/gone.md#part: dead: no such file in the tree
+README.md:3: ../outside.md: dead: leaves the tree
+docs/guide.md:1: gone.md: dead: no such file in the tree
+docs/guide.md:1: /guide.md: dead: no such file in the tree
+note: exclude 'never' matches no link (links.toml)
+
+15 links in 2 files, 11 distinct: 4 alive, 3 dead, 0 refused, 0 unanswered, 1 excluded, 2 not asked, 1 skipped
+3 held, 0 let through
+`)
+
+	if status != 1 {
+		t.Fatalf("status %d", status)
+	}
+}
+
+// U10: the same for a program, alive links included.
+func TestCheckForAProgram(t *testing.T) {
+	t.Parallel()
+
+	dir := repository(t, map[string]string{
+		"README.md": "[a](docs/a.md#one) [b](docs/a.md) [c](docs/Gone.md) [d](<docs/g&ne.md>)\n" +
+			"[e](https://go.farcloser.world/e) [f](docs/a.md?wiki) [g](#g) [h](../h.md)\n",
+		"docs/a.md":  "text\n",
+		"links.toml": "exclude = ['wiki', 'never']\n",
+	})
+
+	status, stdout, stderr := anchorite(t, dir, "check", "-offline", "-format", "json", "-config", "links.toml")
+	if status != 1 || stderr != "" {
+		t.Fatalf("status %d, standard error %q", status, stderr)
+	}
+
+	same(t, stdout, `{
+  "schema": 1,
+  "links": [
+    {
+      "link": "docs/a.md",
+      "places": [
+        {
+          "file": "README.md",
+          "line": 1,
+          "written": "docs/a.md#one"
+        },
+        {
+          "file": "README.md",
+          "line": 1,
+          "written": "docs/a.md"
+        }
+      ],
+      "answer": "alive"
+    },
+    {
+      "link": "docs/Gone.md",
+      "places": [
+        {
+          "file": "README.md",
+          "line": 1,
+          "written": "docs/Gone.md"
+        }
+      ],
+      "answer": "dead",
+      "detail": "no such file in the tree",
+      "outcome": "held"
+    },
+    {
+      "link": "docs/g&ne.md",
+      "places": [
+        {
+          "file": "README.md",
+          "line": 1,
+          "written": "docs/g&ne.md"
+        }
+      ],
+      "answer": "dead",
+      "detail": "no such file in the tree",
+      "outcome": "held"
+    },
+    {
+      "link": "https://go.farcloser.world/e",
+      "places": [
+        {
+          "file": "README.md",
+          "line": 2,
+          "written": "https://go.farcloser.world/e"
+        }
+      ],
+      "unasked": "skipped"
+    },
+    {
+      "link": "docs/a.md?wiki",
+      "places": [
+        {
+          "file": "README.md",
+          "line": 2,
+          "written": "docs/a.md?wiki"
+        }
+      ],
+      "unasked": "excluded",
+      "pattern": "wiki",
+      "config": "links.toml"
+    },
+    {
+      "link": "#g",
+      "places": [
+        {
+          "file": "README.md",
+          "line": 2,
+          "written": "#g"
+        }
+      ],
+      "unasked": "not asked",
+      "detail": "a fragment of the same document"
+    },
+    {
+      "link": "../h.md",
+      "places": [
+        {
+          "file": "README.md",
+          "line": 2,
+          "written": "../h.md"
+        }
+      ],
+      "answer": "dead",
+      "detail": "leaves the tree",
+      "outcome": "held"
+    }
+  ],
+  "notes": [
+    {
+      "exclude": "never",
+      "config": "links.toml"
+    }
+  ],
+  "count": {
+    "written": 8,
+    "files": 2,
+    "distinct": 7,
+    "alive": 1,
+    "dead": 3,
+    "refused": 0,
+    "unanswered": 0,
+    "excluded": 1,
+    "not_asked": 1,
+    "skipped": 1,
+    "held": 3,
+    "let_through": 0
+  }
+}
+`)
+}
+
+// Exit status 0: the run was complete, and no link is held. An excluded link
+// is not, whatever the tree has.
+func TestCheckWithNoLinkHeld(t *testing.T) {
+	t.Parallel()
+
+	dir := repository(t, map[string]string{
+		"README.md": "[a](docs/a.md) [gone](docs/gone.md) [web](https://go.farcloser.world/a)\n" +
+			"[mail](mailto:a@farcloser.world) [part](docs/a.md#part)\n",
+		"docs/a.md":  "text\n",
+		"links.toml": "exclude = ['gone', 'a\\.md$']\n",
+	})
+
+	status, report := checked(t, dir, "-config", "links.toml")
+
+	// A link that is excluded where it is written whole is still asked where
+	// it is written with a fragment: one target, and two links of the report.
+	same(
+		t,
+		report,
+		`5 links in 2 files, 5 distinct: 1 alive, 0 dead, 0 refused, 0 unanswered, 2 excluded, 1 not asked, 1 skipped
+0 held, 0 let through
+`,
+	)
+
+	if status != 0 {
+		t.Fatalf("status %d", status)
+	}
+}
+
+// The first number counts places, the others distinct links: a dead link
+// written in three places is one dead link and three lines.
+func TestCheckCountsADeadLinkOnceAndNamesEachPlace(t *testing.T) {
+	t.Parallel()
+
+	dir := repository(t, map[string]string{
+		"a.md":      "[x](gone.md) [y](./gone.md#part)\n",
+		"docs/b.md": "[z](../gone.md?plain=1)\n",
+	})
+
+	status, report := checked(t, dir)
+
+	same(t, report, `a.md:1: gone.md: dead: no such file in the tree
+a.md:1: ./gone.md#part: dead: no such file in the tree
+docs/b.md:1: ../gone.md?plain=1: dead: no such file in the tree
+
+3 links in 2 files, 1 distinct: 0 alive, 1 dead, 0 refused, 0 unanswered, 0 excluded, 0 not asked, 0 skipped
+1 held, 0 let through
+`)
+
+	if status != 1 {
+		t.Fatalf("status %d", status)
+	}
+}
+
+// U5, F13: a name that differs from the tree's by case is dead, on a Mac
+// too, where the file system would open it. The report names the tree's.
+func TestCheckNamesTheFileThatDiffersByCase(t *testing.T) {
+	t.Parallel()
+
+	dir := repository(t, map[string]string{
+		"README.md":     "[a](docs/Setup.md) [b](Docs/setup.md) [c](DOCS) [d](docs/setup.md) [e](docs/other.md)\n",
+		"docs/setup.md": "[f](../license) [g](../LICENSE)\n",
+		"LICENSE":       "text\n",
+	})
+
+	status, report := checked(t, dir)
+
+	same(t, report, `README.md:1: docs/Setup.md: dead: no such file in the tree (docs/setup.md differs by case)
+README.md:1: Docs/setup.md: dead: no such file in the tree (docs/setup.md differs by case)
+README.md:1: DOCS: dead: no such file in the tree (docs differs by case)
+README.md:1: docs/other.md: dead: no such file in the tree
+docs/setup.md:1: ../license: dead: no such file in the tree (LICENSE differs by case)
+
+7 links in 2 files, 7 distinct: 2 alive, 5 dead, 0 refused, 0 unanswered, 0 excluded, 0 not asked, 0 skipped
+5 held, 0 let through
+`)
+
+	if status != 1 {
+		t.Fatalf("status %d", status)
+	}
+}
+
+// report: a control character is written as its code in what `check` prints
+// too: in a name, in a link and in the detail of its answer.
+func TestCheckWritesAControlCharacterAsItsCode(t *testing.T) {
+	t.Parallel()
+
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows has no such name")
+	}
+
+	dir := repository(t, map[string]string{
+		"README.md":       "[a](line%0Abreak.md)\n",
+		"Line\nBreak.md":  "[b](gone.md)\n",
+		"docs/page.html":  "<a href=\"esc&#27;[31m.html\">c</a>\n",
+		"docs/other.html": "<a href=\"bell&#7;%zz\">d</a>\n",
+	})
+
+	status, report := checked(t, dir)
+
+	same(t, report, `Line\x0aBreak.md:1: gone.md: dead: no such file in the tree
+README.md:1: line%0Abreak.md: dead: no such file in the tree (Line\x0aBreak.md differs by case)
+docs/other.html:1: bell\x07%zz: dead: does not parse
+docs/page.html:1: esc\x1b[31m.html: dead: does not parse
+
+4 links in 4 files, 4 distinct: 0 alive, 4 dead, 0 refused, 0 unanswered, 0 excluded, 0 not asked, 0 skipped
+4 held, 0 let through
+`)
+
+	if status != 1 {
+		t.Fatalf("status %d", status)
+	}
+}
+
+// ask: a repository inside the tree is one name, which a link may point at,
+// and the tree has none of its files. The report names the repository.
+func TestCheckNamesTheRepositoryALinkRunsInto(t *testing.T) {
+	t.Parallel()
+
+	dir := repository(t, map[string]string{
+		"README.md":            "[a](vendor/lib) [b](vendor/lib/README.md) [c](vendor/lib/docs/a.md) [d](vendor/README.md)\n",
+		"vendor/lib/README.md": "text\n",
+		"file.md":              "[e](README.md/part)\n",
+	})
+
+	git(t, filepath.Join(dir, "vendor", "lib"), "init", "--quiet")
+	git(t, filepath.Join(dir, "vendor", "lib"), "add", "README.md")
+
+	status, report := checked(t, dir)
+
+	same(
+		t,
+		report,
+		`README.md:1: vendor/lib/README.md: dead: no such file in the tree (vendor/lib is a repository of its own)
+README.md:1: vendor/lib/docs/a.md: dead: no such file in the tree (vendor/lib is a repository of its own)
+README.md:1: vendor/README.md: dead: no such file in the tree
+file.md:1: README.md/part: dead: no such file in the tree
+
+5 links in 2 files, 5 distinct: 1 alive, 4 dead, 0 refused, 0 unanswered, 0 excluded, 0 not asked, 0 skipped
+4 held, 0 let through
+`,
+	)
+
+	if status != 1 {
+		t.Fatalf("status %d", status)
+	}
+}
+
+// tree: what a link may point at is what the checkout has. A file git
+// ignores and one the disk no longer has are not there; an untracked file,
+// a directory and a symbolic link are.
+func TestCheckAsksTheCheckoutAsGitHasIt(t *testing.T) {
+	t.Parallel()
+
+	dir := repository(t, map[string]string{
+		".gitignore":   "build/\n",
+		"README.md":    "[a](tracked.md) [b](untracked.md) [c](deleted.md) [d](build/out.md) [e](docs) [f](link.md)\n",
+		"tracked.md":   "text\n",
+		"deleted.md":   "text\n",
+		"untracked.md": "text\n",
+		"build/out.md": "text\n",
+		"docs/a.txt":   "text\n",
+	})
+
+	git(t, dir, "add", "tracked.md", "deleted.md")
+
+	if err := os.Remove(filepath.Join(dir, "deleted.md")); err != nil {
+		t.Fatal(err)
+	}
+
+	want := `README.md:1: deleted.md: dead: no such file in the tree
+README.md:1: build/out.md: dead: no such file in the tree
+
+6 links in 3 files, 6 distinct: 4 alive, 2 dead, 0 refused, 0 unanswered, 0 excluded, 0 not asked, 0 skipped
+2 held, 0 let through
+`
+
+	if err := os.Symlink("tracked.md", filepath.Join(dir, "link.md")); err != nil {
+		t.Logf("the host makes no symbolic link: %v", err)
+
+		want = `README.md:1: deleted.md: dead: no such file in the tree
+README.md:1: build/out.md: dead: no such file in the tree
+README.md:1: link.md: dead: no such file in the tree
+
+6 links in 3 files, 6 distinct: 3 alive, 3 dead, 0 refused, 0 unanswered, 0 excluded, 0 not asked, 0 skipped
+3 held, 0 let through
+`
+	}
+
+	status, report := checked(t, dir)
+
+	same(t, report, want)
+
+	if status != 1 {
+		t.Fatalf("status %d", status)
+	}
+}
+
+// tree: a file git is told to skip is a name of the tree when the disk has
+// it, and a tracked file that cannot be looked at is one too: the run says
+// that it could not read it, and no link to it is dead for that.
+func TestCheckAsksTheDiskWhatGitCallsSkippedOrRemoved(t *testing.T) {
+	t.Parallel()
+
+	dir := repository(t, map[string]string{
+		"a.md":             "[a](skipped.md) [b](left.md) [c](closed/inside.md)\n",
+		"skipped.md":       "text\n",
+		"left.md":          "text\n",
+		"closed/inside.md": "text\n",
+	})
+
+	git(t, dir, "add", ".")
+	git(t, dir, "update-index", "--skip-worktree", "skipped.md", "left.md")
+
+	if err := os.Remove(filepath.Join(dir, "left.md")); err != nil {
+		t.Fatal(err)
+	}
+
+	closed := filepath.Join(dir, "closed")
+	if err := os.Chmod(closed, 0); err != nil {
+		t.Fatal(err)
+	}
+
+	// The directory is the test's to remove.
+	t.Cleanup(func() { _ = os.Chmod(closed, 0o700) })
+
+	if _, err := os.ReadDir(closed); err == nil {
+		t.Skip("the host opens a directory whatever its mode")
+	}
+
+	status, stdout, stderr := anchorite(t, dir, "check", "-offline")
+
+	same(t, stdout, `a.md:1: left.md: dead: no such file in the tree
+
+3 links in 2 files, 3 distinct: 2 alive, 1 dead, 0 refused, 0 unanswered, 0 excluded, 0 not asked, 0 skipped
+1 held, 0 let through
+`)
+
+	if status != 2 || !strings.HasPrefix(stderr, "anchorite: reading a file of the tree: ") ||
+		!strings.Contains(stderr, "inside.md") || strings.Count(stderr, "\n") != 1 {
+		t.Fatalf("status %d, standard error %q", status, stderr)
+	}
+}
+
+// tree: outside a repository the directory is asked as it is, a directory
+// that holds no file included.
+func TestCheckOutsideARepository(t *testing.T) {
+	t.Parallel()
+
+	dir := directory(t, map[string]string{
+		"README.md":       "[a](.hidden/a.md) [b](gone.md) [c](Empty/Under/) [d](empty/)\n",
+		".hidden/a.md":    "text\n",
+		"docs/unread.txt": "text\n",
+	})
+
+	if err := os.MkdirAll(filepath.Join(dir, "Empty", "Under"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+
+	for above := dir; above != filepath.Dir(above); above = filepath.Dir(above) {
+		if _, err := os.Lstat(filepath.Join(above, ".git")); err == nil {
+			t.Skipf("the temporary directory is in a repository: %s", above)
+		}
+	}
+
+	status, report := checked(t, dir)
+
+	same(t, report, `README.md:1: gone.md: dead: no such file in the tree
+README.md:1: empty/: dead: no such file in the tree (Empty differs by case)
+
+4 links in 2 files, 4 distinct: 2 alive, 2 dead, 0 refused, 0 unanswered, 0 excluded, 0 not asked, 0 skipped
+2 held, 0 let through
+`)
+
+	if status != 1 {
+		t.Fatalf("status %d", status)
+	}
+}
+
+// Exit status 2 comes before 1: a run that was not complete says so, and
+// still reports what it could check.
+func TestCheckThatIsNotCompleteStillReports(t *testing.T) {
+	t.Parallel()
+
+	dir := repository(t, map[string]string{"a.md": "[x](gone.md)\n"})
+
+	status, stdout, stderr := anchorite(t, dir, "check", "-offline", "a.md", "missing.md")
+
+	same(t, stdout, `a.md:1: gone.md: dead: no such file in the tree
+
+1 link in 1 file, 1 distinct: 0 alive, 1 dead, 0 refused, 0 unanswered, 0 excluded, 0 not asked, 0 skipped
+1 held, 0 let through
+`)
+	same(t, stderr, "anchorite: missing.md: no such file in the tree\n")
+
+	if status != 2 {
+		t.Fatalf("status %d", status)
+	}
+}
+
+// check asks no host yet, and says so: nothing is reported as checked that
+// was not.
+func TestCheckWithoutOfflineIsNotWritten(t *testing.T) {
+	t.Parallel()
+
+	dir := repository(t, map[string]string{"a.md": "[x](gone.md)\n"})
+
+	status, stdout, stderr := anchorite(t, dir, "check")
+	if status != 2 || stdout != "" ||
+		!strings.HasPrefix(stderr, "anchorite: check without -offline is not written yet\n") {
+		t.Fatalf("status %d, report %q, standard error %q", status, stdout, stderr)
 	}
 }
 
@@ -935,7 +1439,7 @@ func TestHelpIsTheUsage(t *testing.T) {
 
 	for _, arguments := range [][]string{{"help"}, {"-h"}, {"-help"}, {"--help"}} {
 		status, stdout, stderr := anchorite(t, t.TempDir(), arguments...)
-		if status != 0 || stderr != "" || !strings.HasPrefix(stdout, "usage:\n  anchorite list ") {
+		if status != 0 || stderr != "" || !strings.HasPrefix(stdout, "usage:\n  anchorite check ") {
 			t.Errorf("%q: status %d, standard output %q, standard error %q", arguments, status, stdout, stderr)
 		}
 	}
