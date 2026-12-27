@@ -800,17 +800,18 @@ A query anchorite built wrong is a `200` with no such `data` too: every GitHub l
 then unanswered, with GitHub's message, and held on the default branch.
 
 The API's address and the address of GitHub's pages are read from the variables GitHub
-Actions gives a job ([Environment](#environment);
-[default environment variables](https://docs.github.com/en/actions/reference/workflows-and-actions/variables)).
-The token is read from the environment, sent to the API's address and to nothing else,
-and never printed. It is sent over `https` only, or to a loopback address, which no
-network carries: an API address that is neither is an error, and so is a variable that
-holds no `http` or `https` address. So is a token that holds a space or a control
-character, a line feed at its end among them: it is no token, no request carries it, and
-it is not sent. anchorite says so on standard error, asks GitHub's
-links as pages, and ends with status `2`. Without a token, every GitHub link is a web
-target, and anchorite says so once, on standard error, in a run that has a link the API
-would have answered for.
+Actions gives a job ([Environment](#environment); [default environment
+variables](https://docs.github.com/en/actions/reference/workflows-and-actions/variables)).
+The token is read from the environment, sent to the API's address and to nothing else, and
+never printed. It is sent over `https` only, or to a loopback address, which no network
+carries: an API address that is neither is an error, and so is a variable that holds no
+`http` or `https` address. So is a token that holds a space or a control character, a line
+feed at its end among them: it is no token, and it is not sent. A request carries some
+such tokens whole, some without the spaces at their ends, and some not at all: what the
+environment holds is what is sent, or nothing is. anchorite says so on standard error,
+asks GitHub's links as pages, and ends with status `2`. Without a token, every GitHub link
+is a web target, and anchorite says so once, on standard error, in a run that has a link
+the API would have answered for.
 
 The API is a host like any other to the pacing: a pause of the API's is a pause of that
 host, set before another request can go to it, and a request to it takes one of the run's
@@ -829,15 +830,15 @@ the same when they resolve to the same target, so one written to another part of
 page, or in another file, is the base's. A link of the base that an exclusion takes is
 none of its links: it goes no further there either.
 
-The base is a commit the repository holds, by any name git resolves to one: a short id
-is a commit's where no other commit has it, whatever file or tree shares it. A name that
-resolves to no commit, a commit a shallow clone does not hold among them, is an error, and
-so is `-base` outside a repository: anchorite says so on standard error, checks the tree
-with no base, so that every refused and every unanswered link is held, and ends with
-status `2`.
+The base is a commit the repository holds, by any name git resolves to one: a short id is
+a commit's where no other commit and no tag has it, whatever file or tree shares it. A
+name that resolves to no commit, a commit a shallow clone does not hold among them, is an
+error, and so is `-base` outside a repository: anchorite says so on standard error, checks
+the tree with no base, so that every refused and every unanswered link is held, and ends
+with status `2`.
 
-A base is as large as the tree, and a run with one holds no more than a run without: its
-files are read one at a time, and of what they write only the targets are kept. A file of
+A base is as large as the tree, and a run does not hold it whole: its files are read one
+at a time, and of what they write only the targets are kept. A file of
 the base that git cannot give is an error too: the base ends there, a link that only a
 later file of it writes is held, and the run ends with status `2`.
 
