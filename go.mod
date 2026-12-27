@@ -5,7 +5,7 @@ go 1.27.0
 require (
 	github.com/yuin/goldmark v1.8.8
 	go.farcloser.world/toml v1.0.0-rc.1
-	go.farcloser.world/xhttp v0.1.0
+	go.farcloser.world/xhttp v0.2.0
 	golang.org/x/net v0.65.0
 )
 
