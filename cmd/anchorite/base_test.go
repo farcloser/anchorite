@@ -24,8 +24,10 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 // committed commits everything the directory holds, and returns the short
@@ -222,6 +224,127 @@ func TestASymbolicLinkOfTheBaseIsNotRead(t *testing.T) {
 	if code != 1 {
 		t.Fatalf("status %d", code)
 	}
+}
+
+// tree: a file of the base that git no longer has is said, and the run is
+// not complete. Nothing of the base comes after it: a link that only a later
+// file of the base writes is held.
+func TestAFileOfTheBaseThatGitDoesNotHave(t *testing.T) {
+	t.Parallel()
+
+	withoutAFileOfTheBase(t, nil)
+}
+
+// endedInTime is ended for a run that may wait on git for ever: it is ended
+// then, and fails by what it prints.
+func endedInTime(t *testing.T, run *started) (code int, report, stderr string) {
+	t.Helper()
+
+	late := time.AfterFunc(time.Minute, func() { _ = run.command.Process.Kill() })
+	defer late.Stop()
+
+	return run.ended(t)
+}
+
+// tree: of a file of the base that git has and cannot read, git says why
+// before it answers, and that is given.
+func TestAFileOfTheBaseThatGitCannotRead(t *testing.T) {
+	t.Parallel()
+
+	object, stderr := withAFileOfTheBase(t, nil, func(file string) error {
+		if err := os.Chmod(file, 0o600); err != nil {
+			return err
+		}
+
+		return os.Truncate(file, 0)
+	})
+
+	if !strings.HasPrefix(stderr,
+		"anchorite: git cat-file: gone.md: \""+object+" missing\": is no object: error: object file ") ||
+		!strings.HasSuffix(stderr, " is empty: git failed\n") {
+		t.Fatalf("standard error %q", stderr)
+	}
+}
+
+// withoutAFileOfTheBase runs a check whose base has lost a file, with more in
+// the run's environment, and holds it to what such a run prints.
+func withoutAFileOfTheBase(t *testing.T, env []string) {
+	t.Helper()
+
+	object, stderr := withAFileOfTheBase(t, env, os.Remove)
+
+	same(t, stderr, "anchorite: git cat-file: gone.md: \""+object+" missing\": is no object: git failed\n")
+}
+
+// withAFileOfTheBase runs a check after undo was done to what git keeps of a
+// file of its base, with more in the run's environment. It holds the run to
+// its report and its status, and returns the file's object and what the run
+// wrote on standard error.
+func withAFileOfTheBase(t *testing.T, env []string, undo func(file string) error) (object, stderr string) {
+	t.Helper()
+
+	host := serve(t, byPath)
+	dir := linking(t, quick, host.URL+"/403")
+	writing(t, dir, "gone.md", host.URL+"/401")
+
+	// More than git can write with nobody reading: it is not waited for.
+	later := strings.Repeat("<"+host.URL+"/503>\n\n", 1<<15)
+	if err := os.WriteFile(filepath.Join(dir, "later.md"), []byte(later), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// And more names after it than a pipe takes: git, with answers nobody
+	// reads, reads no more of what it is asked.
+	if err := os.Mkdir(filepath.Join(dir, "more"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	for number := range 1 << 13 {
+		name := filepath.Join(dir, "more", strconv.Itoa(number)+".md")
+		if err := os.WriteFile(name, []byte("More.\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	base := committed(t, dir)
+
+	named := exec.CommandContext(t.Context(), "git", "rev-parse", "HEAD:gone.md")
+	named.Dir = dir
+	named.Env = environment()
+
+	out, err := named.Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	object = strings.TrimSpace(string(out))
+
+	if err := undo(filepath.Join(dir, ".git", "objects", object[:2], object[2:])); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, lost := range []string{"gone.md", "later.md", "more"} {
+		if err := os.RemoveAll(filepath.Join(dir, lost)); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	writing(t, dir, "README.md", host.URL+"/403", host.URL+"/401", host.URL+"/503")
+
+	code, report, stderr := endedInTime(t, start(t, dir, env, "-base", base))
+
+	same(t, timeless(report), "README.md:1: "+host.URL+"/403: refused: 403 Forbidden\n"+
+		"    let through: "+base+" has this link already\n"+
+		"README.md:3: "+host.URL+"/401: refused: 401 Unauthorized\n"+
+		"README.md:5: "+host.URL+"/503: unanswered: 503 at HH:MM:SS, 503 at HH:MM:SS\n\n"+
+		"3 links in 1 file, 3 distinct: 0 alive, 0 dead, 2 refused, 1 unanswered, 0 excluded, 0 not asked\n"+
+		"2 held, 1 let through\n")
+
+	if code != 2 {
+		t.Fatalf("status %d, standard error %q", code, stderr)
+	}
+
+	return object, stderr
 }
 
 // The base is the commit that was named, by any name git has for it, and
