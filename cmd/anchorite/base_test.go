@@ -481,7 +481,13 @@ func TestABaseThatIsNoCommit(t *testing.T) {
 	dir := linking(t, quick, host.URL+"/a")
 	committed(t, dir)
 
-	for _, base := range []string{"nothing", "HEAD:README.md", "HEAD^{tree}", "--all", "^HEAD"} {
+	// The last but one is past the end of what git has noted of HEAD: git
+	// ends on it with another status than on the others, and says no more.
+	// The last is an id the repository holds nothing of, as a shallow clone
+	// holds nothing of the commits it left out.
+	for _, base := range []string{
+		"nothing", "HEAD:README.md", "HEAD^{tree}", "--all", "^HEAD", "HEAD@{99}", strings.Repeat("12", 20),
+	} {
 		code, report, stderr := start(t, dir, nil, "-base", base).ended(t)
 
 		same(t, report, "README.md:1: "+host.URL+"/a: refused: 403 Forbidden\n\n"+counted(1, 1, 0, 0, 1, 0))
@@ -490,6 +496,45 @@ func TestABaseThatIsNoCommit(t *testing.T) {
 		if code != 2 {
 			t.Fatalf("%s: status %d", base, code)
 		}
+	}
+}
+
+// A base that names a commit git has and cannot read is git failing, with
+// what git says of it, and not a name that is none.
+func TestABaseThatGitCannotRead(t *testing.T) {
+	t.Parallel()
+
+	host := serve(t, always(http.StatusForbidden))
+	dir := linking(t, quick, host.URL+"/a")
+	committed(t, dir)
+
+	named := exec.CommandContext(t.Context(), "git", "rev-parse", "HEAD")
+	named.Dir = dir
+	named.Env = environment()
+
+	out, err := named.Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	base := strings.TrimSpace(string(out))
+	file := filepath.Join(dir, ".git", "objects", base[:2], base[2:])
+
+	if err := os.Chmod(file, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := os.Truncate(file, 0); err != nil {
+		t.Fatal(err)
+	}
+
+	code, report, stderr := start(t, dir, nil, "-base", base).ended(t)
+
+	same(t, report, "README.md:1: "+host.URL+"/a: refused: 403 Forbidden\n\n"+counted(1, 1, 0, 0, 1, 0))
+
+	if code != 2 || !strings.HasPrefix(stderr, "anchorite: -base git rev-parse: ") ||
+		!strings.Contains(stderr, " is empty") || !strings.HasSuffix(stderr, ": git failed\n") {
+		t.Fatalf("status %d, standard error %q", code, stderr)
 	}
 }
 

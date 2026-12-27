@@ -835,7 +835,8 @@ a commit's where no other commit and no tag has it, whatever file or tree shares
 name that resolves to no commit, a commit a shallow clone does not hold among them, is an
 error, and so is `-base` outside a repository: anchorite says so on standard error, checks
 the tree with no base, so that every refused and every unanswered link is held, and ends
-with status `2`.
+with status `2`. So it does when git fails on the name, or is stopped there, and the error
+is then git's: only git saying that the name is none makes it no commit.
 
 A base is as large as the tree, and a run does not hold it whole: its files are read one
 at a time, and of what they write only the targets are kept. A file of
