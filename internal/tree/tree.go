@@ -159,9 +159,20 @@ func At(ctx context.Context, dir, commit string) (*Tree, error) {
 		return nil, fmt.Errorf("%s: %w", dir, ErrNoRepository)
 	}
 
-	// A name that starts with a dash is still a name, and one that names a
-	// tree or a file is no commit.
-	named, err := git(ctx, dir, "rev-parse", "--verify", "--quiet", "--end-of-options", commit+"^{commit}")
+	// A name that starts with a dash is still a name. It is resolved alone:
+	// what is written after one that ends in a pattern, `:/text`, joins the
+	// pattern.
+	named, err := git(ctx, dir, "rev-parse", "--verify", "--quiet", "--end-of-options", commit)
+	object := strings.TrimSpace(string(named))
+
+	// git gives a name that excludes, `^old`, back with its mark: only an
+	// object goes on.
+	if err != nil || strings.Trim(object, "0123456789abcdef") != "" {
+		return nil, fmt.Errorf("%s: %w", commit, ErrNoCommit)
+	}
+
+	// One that names a tree or a file is no commit.
+	named, err = git(ctx, dir, "rev-parse", "--verify", "--quiet", "--end-of-options", object+"^{commit}")
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", commit, ErrNoCommit)
 	}
