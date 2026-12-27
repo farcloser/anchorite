@@ -86,9 +86,11 @@ func suite(m *testing.M) int {
 }
 
 // environment keeps the machine's git configuration out of a test: an ignore
-// file of the user's would take files out of a tree.
+// file of the user's would take files out of a tree. It keeps the machine's
+// GitHub out too: a job has a token, and says where its API is.
 func environment() []string {
-	return append(os.Environ(), "GIT_CONFIG_GLOBAL="+os.DevNull, "GIT_CONFIG_NOSYSTEM=1")
+	return append(os.Environ(), "GIT_CONFIG_GLOBAL="+os.DevNull, "GIT_CONFIG_NOSYSTEM=1",
+		"GH_TOKEN=", "GITHUB_GRAPHQL_URL=", "GITHUB_SERVER_URL=")
 }
 
 // directory makes a directory that holds the files, each named by its path.

@@ -28,7 +28,10 @@ check asks the links, and reports the ones that are not alive: dead,
 refused or unanswered. Its status is 1 when there is one. A link into the
 tree is asked of the tree, and a link to the web of its host, for as long as
 -patience allows (5m); -offline asks no host. With -base, a refused or an
-unanswered link that the commit has already does not fail the run.
+unanswered link that the commit has already does not fail the run. With a
+token in GH_TOKEN, a link to a repository of GitHub's, or to a commit, a
+file, a directory, an issue, a pull request or a tag of one, is asked of
+GitHub's API.
 
 list reports every link the files of the tree write, with what it resolves
 to and whether it would be asked, and asks nothing. A path is a file or a
@@ -119,6 +122,8 @@ func check(ctx context.Context, arguments []string, stdout, stderr io.Writer) in
 	}
 
 	options.Offline, options.Patience, options.Version, options.Base = *offline, *patience, version, *base
+	options.Token, options.API = os.Getenv("GH_TOKEN"), os.Getenv("GITHUB_GRAPHQL_URL")
+	options.Server = os.Getenv("GITHUB_SERVER_URL")
 
 	return run.Check(ctx, options, stdout, stderr)
 }

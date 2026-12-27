@@ -37,6 +37,8 @@ var (
 	ErrNoFile = errors.New("no such file in the tree")
 	// ErrInterrupted is a run that was told to stop before its end.
 	ErrInterrupted = errors.New("interrupted")
+	// ErrToken is a run whose token GitHub does not take.
+	ErrToken = errors.New(ask.Rejected)
 )
 
 // Options is what a run was told.
@@ -56,6 +58,9 @@ type Options struct {
 	Version string
 	// Base is the commit a check starts from, when it has one.
 	Base string
+	// Token, API and Server are the environment's GH_TOKEN,
+	// GITHUB_GRAPHQL_URL and GITHUB_SERVER_URL.
+	Token, API, Server string
 }
 
 // List reports what a check would ask, and asks nothing. It returns the exit
@@ -92,11 +97,17 @@ func Check(ctx context.Context, options Options, stdout, stderr io.Writer) int {
 	base := based(ctx, options, found.settings, complain)
 
 	if !options.Offline {
-		replies = ask.Web(ctx, ask.Settings{
+		asked := ask.Web(ctx, ask.Settings{
 			Config:   found.settings,
 			Patience: options.Patience,
 			Agent:    "anchorite/" + options.Version + " (+https://github.com/farcloser/anchorite)",
+			GitHub:   github(options, addresses(listing), complain, stderr),
 		}, addresses(listing))
+		replies = asked.Replies
+
+		if asked.Rejected {
+			complain(ErrToken)
+		}
 
 		if ctx.Err() != nil {
 			complain(ErrInterrupted)
@@ -137,6 +148,28 @@ func Check(ctx context.Context, options Options, stdout, stderr io.Writer) int {
 	}
 
 	return status
+}
+
+// github reads where GitHub is from what the run was told. With no token it
+// says once that the links its API answers for are asked as pages.
+func github(options Options, asked []string, complain func(error), stderr io.Writer) ask.GitHub {
+	hub, err := ask.At(options.Token, options.API, options.Server)
+	if err != nil {
+		complain(err)
+
+		return hub
+	}
+
+	if options.Token != "" {
+		return hub
+	}
+
+	if slices.ContainsFunc(asked, hub.Shaped) {
+		// Nothing is left to tell a failure to write this to.
+		_, _ = io.WriteString(stderr, "anchorite: GH_TOKEN is not set: links to GitHub are asked as pages\n")
+	}
+
+	return hub
 }
 
 // basis is the commit a check starts from: its short id, and the web targets
