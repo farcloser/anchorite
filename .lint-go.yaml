@@ -82,9 +82,3 @@ golangci:
         case:
           rules:
             json: snake
-
-commands:
-  unshipped:
-    # No release ships it yet: it leaves this list for .release-go.yaml's
-    # builds once `anchorite check` is written.
-    - ./cmd/anchorite

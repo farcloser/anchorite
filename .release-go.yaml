@@ -1,0 +1,97 @@
+# yaml-language-server: $schema=https://goreleaser.com/static/schema.json
+# goreleaser — https://goreleaser.com — release automation for anchorite.
+# Local dry-run: `just do release --local --dry-run` (no tag, no publish,
+# artifacts under .build/). Real release: `just do release vX.Y.Z`.
+version: 2
+
+project_name: anchorite
+
+# Everything lands under .build/release/ — covered by the canonical .gitignore;
+# goreleaser's default dist/ is not. A subdirectory of .build/, not .build/
+# itself: goreleaser --clean wipes its dist directory.
+dist: .build/release
+
+# Twin of the `release` recipe in .limen/just/build-go.just, the developer-facing
+# builder: the intended differences are the version stamp source ({{ .Version }}
+# here, `git describe` there), mod_timestamp, and the target matrix (releases
+# cross-compile, dev builds are native).
+builds:
+  - main: ./cmd/anchorite
+    binary: anchorite
+    # CGO off, categorically: it is what makes the whole target matrix
+    # buildable from one machine.
+    env:
+      - CGO_ENABLED=0
+    flags:
+      - -trimpath
+    buildmode: pie
+    # The version is what a request names in its User-Agent.
+    ldflags:
+      - -s -w -X main.version={{ .Version }}
+    # Exactly the platforms .hermetic/hermetic.toml lists.
+    targets:
+      - darwin_arm64
+      - linux_amd64
+      - linux_arm64
+      - windows_amd64
+      - windows_arm64
+    # Reproducible builds: stamp the commit time, not the build time.
+    mod_timestamp: "{{ .CommitTimestamp }}"
+    # netgo and osusergo on Linux alone, as the just builder has them. On
+    # darwin and windows Go asks the system's resolver without cgo, and the
+    # tag would take that away: a name only the system resolves, one of a
+    # VPN's among them, would not be found.
+    overrides:
+      - goos: linux
+        goarch: amd64
+        tags:
+          - netgo
+          - osusergo
+      - goos: linux
+        goarch: arm64
+        tags:
+          - netgo
+          - osusergo
+
+# One archive per platform, under goreleaser's default name:
+# anchorite_<version>_<os>_<arch>.tar.gz is what a hermetic entry reads.
+archives:
+  - formats: ["tar.gz"]
+
+checksum:
+  # The single checksums file a consumer verifies the archive against.
+  name_template: checksums.txt
+
+release:
+  # Any prerelease-suffixed tag is published as a GitHub prerelease, so it can
+  # never become the repository's "latest release".
+  prerelease: auto
+  # A retried release overwrites what a partial attempt already uploaded: the
+  # release recipe only reuses a tag that still points at HEAD.
+  replace_existing_artifacts: true
+
+# The three sections below are limen's (`limen fix` sets them): GitHub's own
+# notes from the merged pull requests' titles, an SBOM per archive by the
+# toolset's syft, and the keyless cosign signature over checksums.txt, which
+# only the release workflow makes. The workflow then attests every archive,
+# SBOM and checksums.txt:
+#   gh attestation verify <asset> --repo farcloser/anchorite \
+#     --signer-workflow farcloser/anchorite/.github/workflows/release.yaml@refs/tags/<tag>
+changelog:
+  use: github-native
+
+sboms:
+  - artifacts: archive
+    env:
+      - SYFT_FILE_METADATA_CATALOGER_ENABLED=true
+      - SYFT_CHECK_FOR_APP_UPDATE=false
+
+signs:
+  - cmd: just
+    artifacts: checksum
+    signature: "${artifact}.sigstore.json"
+    args:
+      - do
+      - release-sign
+      - "${artifact}"
+      - "${signature}"
