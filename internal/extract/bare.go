@@ -7,9 +7,9 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/yuin/goldmark/ast"
-	"github.com/yuin/goldmark/parser"
-	"github.com/yuin/goldmark/text"
+	"github.com/yuin/goldmark/v2/ast"
+	"github.com/yuin/goldmark/v2/parser"
+	"github.com/yuin/goldmark/v2/text"
 )
 
 const (
@@ -45,6 +45,9 @@ func (bare) Parse(parent ast.Node, block text.Reader, context parser.Context) as
 	}
 
 	line, segment := block.PeekLine()
+	// Of a CR LF, goldmark leaves the `\r` on the line above a table.
+	line = bytes.TrimSuffix(line, []byte{'\r'})
+
 	if len(line) == 0 {
 		return nil
 	}
@@ -70,7 +73,9 @@ func escaped(block text.Reader, line []byte, segment text.Segment) ast.Node {
 
 	block.Advance(pair)
 
-	return ast.NewTextSegment(text.NewSegment(segment.Start+1, segment.Start+pair))
+	return ast.NewText(
+		text.NewSingleLineValueFromIndex(text.NewIndex(segment.Start+1, segment.Start+pair), block.Decoder()),
+	)
 }
 
 // withScheme reads `http://…` or `https://…` from the colon the line starts
@@ -100,10 +105,9 @@ func withScheme(block text.Reader, line []byte, segment text.Segment) ast.Node {
 	end := whole(line, len(afterScheme)+host)
 	block.Advance(end)
 
-	link := ast.NewAutoLink(ast.AutoLinkURL, ast.NewTextSegment(text.NewSegment(start, segment.Start+end)))
-	link.SetAttributeString(writtenBare, true)
+	written := text.NewSingleLineValueFromIndex(text.NewIndex(start, segment.Start+end), text.IdentityDecoder)
 
-	return link
+	return address(written, written)
 }
 
 // withWWW reads `www.…` at the start of the line, or after the one character
@@ -128,9 +132,18 @@ func withWWW(parent ast.Node, block text.Reader, line []byte, segment text.Segme
 	block.Advance(before + end)
 
 	start := segment.Start + before
-	link := ast.NewAutoLink(ast.AutoLinkURL, ast.NewTextSegment(text.NewSegment(start, start+end)))
-	link.Protocol = []byte(plain)
-	link.SetAttributeString(writtenBare, true)
+
+	return address(
+		text.NewSingleLineValueFromString(plain+afterScheme+string(written[:end]), text.IdentityDecoder),
+		text.NewSingleLineValueFromIndex(text.NewIndex(start, start+end), text.IdentityDecoder),
+	)
+}
+
+// address is the autolink of an address written bare: where it points, and
+// what the document writes of it.
+func address(destination, written text.SingleLineValue) ast.Node {
+	link := ast.NewAutoLink(destination, written, ast.WithAutoLinkText(written))
+	link.SetAttribute(writtenBare, text.MultiLineValue{})
 
 	return link
 }
@@ -140,23 +153,20 @@ func withWWW(parent ast.Node, block text.Reader, line []byte, segment text.Segme
 // `*`, a `_`, a `~` or a `(`. cmark-gfm looks at the byte before, whatever
 // wrote it: the end of a code span or of a link is none of these.
 func opens(parent ast.Node, block text.Reader, position int) bool {
-	if strings.ContainsRune(" \t\n\v\f\r"+opening, block.PrecendingCharacter()) {
+	if strings.ContainsRune(" \t\n\v\f\r"+opening, block.PrecedingCharacter()) {
 		return true
 	}
 
-	// A line of a quote may start right after its mark.
-	for parent != nil && parent.Type() != ast.TypeBlock {
-		parent = parent.Parent()
-	}
-
-	if parent == nil {
+	around, isBlock := parent.(ast.BlockNode)
+	if !isBlock {
 		return false
 	}
 
-	lines := parent.Lines()
-	line := sort.Search(lines.Len(), func(line int) bool { return lines.At(line).Start >= position })
+	// A line of a quote may start right after its mark.
+	lines := around.Source()
+	line := sort.Search(len(lines), func(line int) bool { return lines[line].Start >= position })
 
-	return line < lines.Len() && lines.At(line).Start == position
+	return line < len(lines) && lines[line].Start == position
 }
 
 // domain returns how many bytes of data are a host's name, or 0 when it is

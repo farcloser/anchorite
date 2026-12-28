@@ -48,3 +48,5 @@ An entity is read once: [twice](a&#38;amp;b.md), ![twice](i&#x26;lt;j.png),
 <https://angle.farcloser.world/?a&#38;amp;b>, [named](d&amp;#38;e.md) and a [reference][twice].
 
 [twice]: r&#38;quot;s.md
+
+A backslash before what is no punctuation is itself: [kept](g\h.md).

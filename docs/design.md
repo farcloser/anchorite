@@ -441,8 +441,8 @@ from:
   git's documentation names APFS and HFS+ among the "filesystems that are not case
   sensitive" ([`core.ignoreCase`](https://git-scm.com/docs/git-config)). A link written
   `Setup.md` opens `setup.md` on a Mac; GitHub serves the tree by git's names.
-- **F14. goldmark has no dependency.** Its `go.mod` at v1.8.8 requires nothing
-  ([go.mod](https://github.com/yuin/goldmark/blob/v1.8.8/go.mod)).
+- **F14. goldmark has no dependency.** Its `go.mod` at v2.2.1 requires nothing
+  ([go.mod](https://github.com/yuin/goldmark/blob/v2.2.1/go.mod)).
 - **F15. GitHub resolves a Markdown link that starts with `/` from the repository's root**
   ([relative links](https://docs.github.com/en/get-started/writing-on-github/getting-started-with-writing-and-formatting-on-github/basic-writing-and-formatting-syntax#relative-links)).
 - **F16. One request to GitHub's GraphQL API answers for many links, and costs one
@@ -505,12 +505,15 @@ from:
   starts an address only after a space, `*`, `_`, `~` or `(`, wants a host that ends in a
   dot and lower-case letters, ends one at a `|` or at a letter outside ASCII, and keeps a
   trailing `;`, `'` or `"`: it read eight addresses of limen's book with the `;` that
-  follows them.
+  follows them. v2.2.1's, run on `bare.md` on 2026-12-26, reads 30 of the 39 and eleven
+  others: it starts none after `"`, `'`, `=` or `:`, nor at a scheme in capitals, takes
+  a host with an underscore in its last labels, links `ftp://`, and keeps the `;`.
   Rendered the same way on 2026-12-26, `www.md` and the last rows of `markdown.md`:
   what comes before `www.` is the byte before it, whatever wrote it, so that a `*` a
   backslash escapes starts an address and the end of a code span, a link, an image, an
   autolink or inline HTML starts none; a destination has its entities read, then its
-  backslashes, so that `\&amp;` is `&`; an autolink between angle brackets has its
+  backslashes, so that `\&amp;` is `&`, and a backslash before what is no punctuation
+  is itself; an autolink between angle brackets has its
   entities read and keeps its backslashes; a bare address keeps both. An entity is read
   once: `&#38;amp;` is `&amp;` in a destination, in a reference and between angle
   brackets.
@@ -579,6 +582,37 @@ from:
     no other dead link has another answer.
   - The other 22 are dead: 13 to GitHub, by the API and then by the page; 4 that answer
     `404`; 2 that redirect more than ten times; and 3 to files their tree does not have.
+- **F27. goldmark v2.2.1 reads our documents as v1.8.8 did. Where the two differ, on
+  documents written to tell them apart, each is GitHub's reading in some.** Run on
+  2026-12-26: `anchorite list` built with each, on 107 local clones as they were checked
+  out, prints the same 4444 places of 3126 links.
+  - On the 970 documents of goldmark v2.2.1's tests (the 652 examples of CommonMark's
+    specification, and the cases of its ten other test files), `list` prints 260 links
+    with v1.8.8 and 255 of them with v2.2.1. The five are a destination with 33
+    parentheses open at once; a `<` inside a destination written between angle brackets,
+    in two links and in one definition; and a definition that starts in the middle of a
+    line. GitHub's API (`POST /markdown`) renders none of the five as a link.
+  - v2.2.1 reads as GitHub's API renders, on 2026-12-27, where v1.8.8 did not: a decimal
+    reference written with a zero first, `&#065;`, which v1.8.8 read as octal; the mail
+    address of `<b>www.a@b.example</b>`; no link in the lines after `<div` or `</a>`
+    and a tab; no link of a definition whose destination and title are on lines of their
+    own, with text after the title; the link after an HTML block of `<?` in a list item;
+    and a link after a thousand `[`.
+  - v1.8.8 read as GitHub's API renders, and v2.2.1 does not, in three writings:
+    - `<!` and a letter in lower case starts a declaration for v2.2.1, as for CommonMark
+      since 0.30, and not for GitHub: of `<!doctype html> [a](b.md)`, GitHub links
+      `b.md`, and v2.2.1 reads no link before the `>`, nor on a line of a declaration
+      that starts the line.
+    - under a line of text, a line of a table's delimiters set in by four columns or a
+      tab makes a table for v2.2.1 and not for GitHub: the links of a cell past the
+      columns are not read, and a `www.` after a `|` is an address.
+    - a numeric reference of seven or eight hexadecimal digits is not read, where GitHub
+      reads one of up to eight digits, decimal or hexadecimal. Neither version reads a
+      decimal one of eight.
+  - Two more differences are read here as GitHub does, by [extract](#extract-the-links-of-a-file):
+    v2.2.1's tree has a table before the heading that a line of `-` or `=` makes of the
+    text above it, and with CR LF it leaves the `\r` on the line above a table, where an
+    address that ends the line is then read otherwise.
 
 ## The design
 
@@ -915,7 +949,7 @@ meaning or goes.
 |---|---|
 | `go.farcloser.world/xhttp` | The transport, the limits, `Retry-After` (F7) |
 | `go.farcloser.world/toml` | The configuration |
-| `github.com/yuin/goldmark` | Markdown (decision 7) |
+| `github.com/yuin/goldmark/v2` | Markdown (decision 7) |
 | `golang.org/x/net/html` | HTML (decision 7) |
 | `git`, the program | The tree (decision 8) |
 

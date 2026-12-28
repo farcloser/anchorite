@@ -121,6 +121,29 @@ func TestTheLinksOfEachDocumentOfTheCorpus(t *testing.T) {
 	}
 }
 
+// extract: the text above a table. goldmark's tree has such a table before
+// the heading a line of `-` makes of the text, and with CR LF it leaves the
+// `\r` on the line above the table: the links are in the order of their
+// lines, and an address that ends that line is read as with LF.
+func TestTheTextAboveATable(t *testing.T) {
+	t.Parallel()
+
+	dir := directory(t, map[string]string{
+		"heading.md": "one [a](1.md)\n| two [b](2.md) |\n|---|\n---\n",
+		"quoted.md":  "> one www.farcloser.world/1\n> two | www.farcloser.world/2\n> -|-\n> =\n",
+		"ended.md":   "www.farcloser.world_\r\nt\r\n|-\r\n",
+		"none.md":    "www.\r\n(\r\n|-\r\n",
+	})
+
+	same(t, listed(t, dir), ""+
+		"ended.md:1: http://www.farcloser.world: web\n"+
+		"heading.md:1: 1.md: tree\n"+
+		"heading.md:2: 2.md: tree\n"+
+		"quoted.md:1: http://www.farcloser.world/1: web\n"+
+		"quoted.md:2: http://www.farcloser.world/2: web\n\n"+
+		"5 links in 4 files, 5 distinct: 3 web, 2 tree, 0 excluded, 0 not asked, 0 dead\n")
+}
+
 // extract: a line that holds many addresses is read in the time its length
 // takes, whatever writes them.
 func TestALineOfManyAddressesIsReadInItsTime(t *testing.T) {
