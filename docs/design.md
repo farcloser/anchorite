@@ -80,7 +80,7 @@ is limen's links lane, in CI and on a laptop. Its reader is whoever opens the la
 7. A report a person reads in a log, with the file and line of every link, and the same
    report for a program.
 8. What our other tools hold to: set up and checked by limen, tested as
-   [limen's book](https://github.com/farcloser/limen/tree/main/book) says (the built
+   [the engineering book](https://github.com/farcloser/regula/tree/main/book) says (the built
    program, from outside, with no fake), released with signed provenance for the five
    platforms limen supports, few dependencies.
 
